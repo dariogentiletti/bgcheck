@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: BG Check
+## Notes: A background check on battleground players: who to invite, how they play, both teams at a glance.
+## Version: @project-version@
+## X-Curse-Project-ID: 1907255
+## SavedVariables: BGCheckDB
+## IconTexture: Interface\Icons\INV_BannerPVP_02
+
+Benchmarks.lua
+BGCheck.lua
