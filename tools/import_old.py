@@ -20,7 +20,9 @@ for f, fac in (("Horde", "H"), ("Alliance", "A")):
         n += 1
 for row in open(f"{old}/names-{region}.tsv", encoding="utf-8"):
     s, name, when, games = row.rstrip("\n").split("\t")
-    if s in players: continue
-    p = players[s] = list(NEW); p[NAME] = name
+    p = players.get(s)
+    if p and (p[CHECK] or not when): continue
+    if not p: p = players[s] = list(NEW); p[NAME] = name
     if when and int(games) == 0: p[BGS], p[CHECK], p[EVERY] = 0, day(datetime.date.fromisoformat(when)), 24
+    elif when: p[GUILD] = p[GUILD] or "?"       # a few battlegrounds: not in the old lists, worth reading
 save(state, players, guilds, meta); print("imported", n, "with statistics,", len(players), "names")

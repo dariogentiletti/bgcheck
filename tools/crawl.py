@@ -82,6 +82,7 @@ class Crawl:
         self.region, self.out = region, set(out)        # players who asked to be left out
         for s in [s for s in players if self.left_out(s)]: del players[s]
         self.count = collections.Counter()
+        self.hits = collections.defaultdict(lambda: [0, 0, 0])      # group: first readings, with battlegrounds, with 5+
         self.yields = collections.defaultdict(lambda: [0, 0])     # guild: characters read, of them with battlegrounds
         for s, p in players.items(): self.note(p)
         # guild names to try, and where more of them come from
@@ -91,6 +92,13 @@ class Crawl:
         self.noted = set()          # everyone in the inbox
 
     def left_out(self, s): return bool(self.out) and mark(self.region, s) in self.out
+
+    def group(self, p):
+        """What was known about a player before the first reading, to see how well the order of reading works."""
+        if not p[CLS]: return "no class"
+        if p[LVL] < 60: return f"{p[LVL] // 10 * 10}s"
+        y = self.yields.get(p[GUILD], (0, 0))
+        return "60 " + ("no guild" if not p[GUILD] else "new guild" if y[0] < 5 else f"guild {y[1] * 5 // y[0] * 20}%+")
 
     def note(self, p):
         if p[GUILD] not in ("", "?") and p[CHECK] and p[LVL] >= 50:
@@ -161,6 +169,8 @@ class Crawl:
             bgs = max(x[ALL], sum(x[i] for i in PLAYED))
             old, first = p[BGS], not p[CHECK] or p[BGS] < 0
             if first:
+                h = self.hits[self.group(p)]
+                h[0] += 1; h[1] += bgs > 0; h[2] += bgs >= 5
                 self.count["new with battlegrounds" if bgs else "new without"] += 1
                 p[EVERY] = 3 if bgs else IDLE_DAYS
             elif bgs == 0: p[EVERY] = IDLE_DAYS
@@ -241,7 +251,7 @@ class Crawl:
                     continue
             elif p[GUILD] == "?" and p[BGS] >= 5: q["profile"].append((1, -p[BGS], s))
             if not p[CHECK]:
-                if not p[CLS] and not p[GUILD]: hope = 0.8       # names from old rankings: 79% of them have battlegrounds
+                if not p[CLS]: hope = 0.8 if p[GUILD] == "?" else 0.35      # names without a class come from the old lists
                 else:
                     y = self.yields.get(p[GUILD], (0, 0))
                     hope = (y[1] + 1) / (y[0] + 3) * (1 if p[LVL] >= 60 else 0.5 if p[LVL] >= 50 or not p[LVL] else 0.15)
@@ -301,30 +311,40 @@ class Crawl:
         return out
 
     def run(self, deadline, max_calls=0, max_discover=0, keep=None, every=2400):
-        start, last, round_, kept = time.time(), 0, 0, time.time()
+        start, last, round_, kept, q = time.time(), 0, 0, time.time(), {}
+        jobs, busy = collections.deque(), set()         # asked for and not answered yet
+
+        def ask():
+            """300 more questions; False when there is nothing left to ask."""
+            nonlocal q, round_
+            for fresh in (round_ % 12 == 0, True):
+                if fresh: q = self.queues()
+                work = [(k, s) for k, s in self.batch(q, 300, self.discover_calls < max_discover) if (self.READ[k], s) not in busy]
+                if work or fresh and jobs: break
+            round_ += 1
+            for k, s in work:
+                busy.add((self.READ[k], s))
+                jobs.append((k, s, pool.submit(getattr(self, self.READ[k]), s)))
+            return bool(work)
+
         with cf.ThreadPoolExecutor(20) as pool:
-            while time.time() < deadline and not (max_calls and self.api.calls >= max_calls):
-                if round_ % 12 == 0: q = self.queues()
-                round_ += 1
-                more = self.discover_calls < max_discover
-                work = self.batch(q, 300, more)
-                if not work:
-                    q = self.queues()
-                    work = self.batch(q, 300, more)
-                    if not work: break
-                jobs = [pool.submit(getattr(self, self.READ[k]), s) for k, s in work]
-                for (k, s), j in zip(work, jobs):
-                    try: kind, key, x = j.result()
-                    except Exception as e:
-                        self.count["failed"] += 1
-                        if self.count["failed"] <= 3: print("failed:", k, s, repr(e)[:200], flush=True)
-                        continue
-                    if k == "probe":
-                        self.count["guild names tried"] += 1
-                        if kind == "roster":
-                            self.count["guilds found by name"] += 1
-                            self.count["level 50+ in them"] += sum(m[2] >= 50 for m in x[2])
-                    self.apply(kind, key, x)
+            dry = False         # nothing more to ask until the open questions are answered
+            while True:
+                if len(jobs) < 100 and not (dry and jobs) and time.time() < deadline and not (max_calls and self.api.calls >= max_calls): dry = not ask()
+                if not jobs: break
+                k, s, j = jobs.popleft()
+                try: kind, key, x = j.result()
+                except Exception as e:
+                    self.count["failed"] += 1
+                    if self.count["failed"] <= 3: print("failed:", k, s, repr(e)[:200], flush=True)
+                    continue
+                finally: busy.discard((self.READ[k], s))
+                if k == "probe":
+                    self.count["guild names tried"] += 1
+                    if kind == "roster":
+                        self.count["guilds found by name"] += 1
+                        self.count["level 50+ in them"] += sum(m[2] >= 50 for m in x[2])
+                self.apply(kind, key, x)
                 if keep and time.time() - kept > every:      # a long run must not lose hours of reading
                     keep()
                     kept = time.time()
@@ -434,5 +454,6 @@ if __name__ == "__main__":
         save(a.state, players, guilds, meta)
         report(a.region, players, guilds, c.noted)
     print(coverage(players, c.noted))
+    print("first readings, with battlegrounds, with 5 or more:", {k: v for k, v in sorted(c.hits.items())})
     print("end:", summary(players, guilds), dict(c.count), dict(api.codes), f"{time.time() - t0:.0f}s, {api.calls} calls")
     if api.calls > 200 and api.codes[200] + api.codes[404] < api.calls * 0.7: sys.exit("too many failed requests")
