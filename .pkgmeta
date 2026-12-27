@@ -1,5 +1,8 @@
 package-as: BGCheck
 
+move-folders:
+  BGCheck/BGCheck_Data: BGCheck_Data
+
 ignore:
   - tests
   - tools

@@ -173,6 +173,17 @@ UnitPopupManager:OpenMenu("PLAYER", { unit = "target" }); compareUnit = nil
 BGCheckMenuEntry._scripts.OnMouseDown(BGCheckMenuEntry, "LeftButton")
 assert(compareUnit == "target" and not BGCheckMenuEntry._shown and #openTags == 0, "click failed")
 print("menu ok")
+-- enemies known only by name, from the optional data addon
+function GetCurrentRegion() return 3 end
+BGCheckPublicStats = { euAlliance = { date = "2026-12-27", faction = "Alliance", data = {
+  e = "\nEnemy One|ROGUE|60|7|Combat|40,30,200,1400,180,20,10,30,20,180,1300,170,6,4,50,25,200,1000,100,3,2,10,5,40,400,40,7,1,2,130,80,30,20,5000,90,,\nEnemy Two|PRIEST|60||Shadow Magic|40,30,20,1400,80,,,,,,,,,,,,,,,,,,,,,,,,,40,30,,,1500,,,\n" } },
+  usAlliance = { date = "x", faction = "Alliance", data = { w = "\nWrong Region|ROGUE|60|7|Combat|1\n" } } }
+SlashCmdList.BGCHECK("enemy one")
+local r = BGCheckDB.players["Enemy-One"]
+assert(r and r.s.wsg.w == 30 and r.s.av.o[2] == 2 and r.s.di.d == 40 and r.s.all.pg == 130 and r.s.dw == 30 and r.s.hk == 5000 and r.s.ab.o[2] == 4 and r.s.di.o[3] == 2 and r.s.pot == 90 and r.spec == "Combat" and r.rankNum == 7, "public record wrong")
+assert(r.faction == "Alliance" and r.class == "ROGUE")
+BGCheckDB.players["Enemy-One"] = nil
+print("public ok")
 ev(nil, "INSPECT_ACHIEVEMENT_READY", "P-2")
 assert(notified == "target", "no inspect started for the rank")
 ev(nil, "INSPECT_READY", "P-2")

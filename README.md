@@ -28,9 +28,10 @@ Two short lines on every player: verdict, style and win rate on the current map.
 
 ## Good to know
 - Works on both factions. Spec, exact rank and gear need an inspect, so they are for your own faction only.
-- Players load when they are near you. The game does not allow reading someone who is out of range.
+- Friendly players load when they are near you. Enemies, whom the game hides from addons during a match, come from a list of public statistics (EU for now), refreshed every week.
+- Someone missing from the list is new, has fewer than 5 battlegrounds, or has not been found yet.
 - The game stores lifetime totals only, so old games count as much as new ones.
 - Arathi Basin and Darkspear Islands objective references are estimates.
 - "% of best gear" for your own character needs Forever Leveling BiS (optional).
 
-Reference medians were calculated from data published by pvpforeverwow.com. BG Check is a fan project, not affiliated with it or with Blizzard Entertainment.
+Player statistics: Blizzard Entertainment, World of Warcraft API. Reference medians were calculated from data published by pvpforeverwow.com. BG Check is a fan project, not affiliated with it or with Blizzard Entertainment.

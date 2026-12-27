@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: BG Check: statistics
+## Notes: Public battleground statistics for BG Check. Source: Blizzard Entertainment, World of Warcraft API.
+## Version: @project-version@
+
+EU_Horde.lua
+EU_Alliance.lua

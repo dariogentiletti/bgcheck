@@ -408,6 +408,8 @@ local function IsHealer(rec)
 	local r = m and m.g >= MIN_GAMES_TOTAL and Rate(Kind(rec), MixRef(s, Kind(rec)), "kbg", m.kbg)
 	if rec.specIndex then
 		healer = heals[rec.specIndex]
+	elseif rec.publicHealer ~= nil then
+		healer = rec.publicHealer
 	elseif s.heal and s.dmg then
 		-- Lifetime damage includes levelling, so with very few kills a smaller
 		-- share of healing is enough.
@@ -695,7 +697,7 @@ end
 local function MapFit(s, class, healer)
 	local total = s.all.pg or 0
 	if total <= 0 then return nil end
-	local top, topShare, best, bestScore = nil, 0, nil, nil
+	local top, topShare, best, bestWin = nil, 0, nil, nil
 	local lines = {}
 	for _, mp in ipairs(MAPS) do
 		local st = s[mp.key]
@@ -703,13 +705,18 @@ local function MapFit(s, class, healer)
 		if share > topShare then top, topShare = mp, share end
 		if st.g >= MIN_GAMES_MAP then
 			local sc = MapScore(st, class, mp.key, healer)
-			if sc and (not bestScore or sc > bestScore) then best, bestScore = mp, sc end
+			-- Among maps with strong numbers, the one they win most. A few
+			-- even games are mixed in so a short streak does not decide it.
+			if sc and sc >= 1 and st.g >= 15 then
+				local win = ((st.w or 0) + 5) / (st.g + 10)
+				if not bestWin or win > bestWin then best, bestWin = mp, win end
+			end
 		end
 		lines[#lines + 1] = ("%s %s"):format(mp.short, Int(st.g))
 	end
 	local I = { color = WHITE, why = "Games: " .. table.concat(lines, ", ") }
 	if topShare >= 0.8 then I.mostly = top end
-	if best and bestScore >= 1 and s[best.key].g >= 15 and best ~= I.mostly then I.best = best end
+	if best and best ~= I.mostly then I.best = best end
 	if I.mostly and I.best then
 		I.text = ("Mostly %s (%s), best on %s"):format(top.short, Pct(topShare * 100), I.best.short)
 	elseif I.mostly then
@@ -900,6 +907,80 @@ local function UnitKey(unit)
 	return NameKey(name), name
 end
 
+-- Players from the lists of public statistics in the addon BGCheck_Data, built
+-- from the Blizzard API by tools/collect.py. Forever hides enemies from addons
+-- during a match but always gives their names on the scoreboard, so this is how
+-- they are known. A list is one text per first letter with a line per player:
+-- Name|CLASS|level|rank|spec|numbers in the order of LAYOUT
+local PublicRecord, PublicDate
+do
+	local cache = {}
+	-- map, number of objectives; each map is played, won, KB, HK, deaths, objectives
+	local LAYOUT = { { "wsg", 2 }, { "ab", 2 }, { "av", 2 }, { "di", 3 } }
+	local HEALS = { Holy = true, Discipline = true, Restoration = true }
+	local REGIONS = { "us", "kr", "eu", "tw" }
+
+	local function Lists()
+		local all = type(BGCheckPublicStats) == "table" and BGCheckPublicStats
+		local region = REGIONS[GetCurrentRegion and GetCurrentRegion() or 0]
+		if not all or not region then return {} end
+		return { all[region .. "Horde"], all[region .. "Alliance"] }, all[region .. "Horde"] or all[region .. "Alliance"]
+	end
+
+	local function Parse(name, line, list)
+		local class, level, rank, spec, numbers = line:match("^(%u+)|(%d*)|(%d*)|([^|]*)|(.*)$")
+		if not class then return nil end
+		local v, i = {}, 0
+		for x in (numbers .. ","):gmatch("([^,]*),") do
+			i = i + 1
+			v[i] = tonumber(x) or 0
+		end
+		if i < 37 then return nil end
+		local st, all, o = {}, { pg = 0, d = 0, kb = 0, hk = 0, objN = 0 }, 1
+		for _, l in ipairs(LAYOUT) do
+			local m = { g = math.max(v[o], v[o + 1]), w = v[o + 1], kb = v[o + 2], hk = v[o + 3], d = v[o + 4], o = {}, objN = 0 }
+			for k = 1, l[2] do
+				m.o[k] = v[o + 4 + k]
+				m.objN = m.objN + m.o[k]
+			end
+			o = o + 5 + l[2]
+			st[l[1]] = m
+			all.pg = all.pg + m.g
+			all.d, all.kb, all.hk, all.objN = all.d + m.d, all.kb + m.kb, all.hk + m.hk, all.objN + m.objN
+		end
+		all.g, all.w = math.max(v[o], all.pg), v[o + 1]
+		st.all, st.dw, st.dl, st.hk = all, v[o + 2], v[o + 3], v[o + 4]
+		st.pot, st.stone, st.band = v[o + 5], v[o + 6], v[o + 7]
+		return { name = name, class = class, level = tonumber(level), faction = list.faction, publicRank = tonumber(rank),
+			spec = spec ~= "" and spec:gsub(" Magic$", ""):gsub(" Combat$", "") or nil,
+			publicHealer = HEALS[spec] or false, s = st, t = 0, d = list.date, public = true }
+	end
+
+	function PublicRecord(name)
+		if type(name) ~= "string" or name == "" then return nil end
+		name = name:gsub("%-", " ")
+		if cache[name] == nil then
+			local lists, any = Lists()
+			if not any then return nil end
+			cache[name] = false
+			for _, list in pairs(lists) do
+				local chunk = list.data[name:sub(1, 1):lower()] or list.data["_"] or ""
+				local _, stop = chunk:find("\n" .. name .. "|", 1, true)
+				if stop then
+					cache[name] = Parse(name, chunk:match("[^\n]*", stop + 1), list) or false
+					break
+				end
+			end
+		end
+		return cache[name] or nil
+	end
+
+	function PublicDate()
+		local _, any = Lists()
+		return any and any.date
+	end
+end
+
 -- The stored record of a player, created on first sight, with who they are.
 local function Touch(unit, key, name)
 	local rec = db.players[key]
@@ -917,13 +998,17 @@ local function Touch(unit, key, name)
 	local mine = UnitFactionGroup and UnitFactionGroup("player")
 	rec.faction = faction or rec.faction
 	rec.hostile = (rec.faction ~= nil and mine ~= nil and rec.faction ~= mine) or false
+	if not rec.specIndex then
+		local public = PublicRecord(name)
+		if public and public.class == rec.class then rec.spec, rec.publicHealer = public.spec, public.publicHealer end
+	end
 	return rec
 end
 
 local function Store(key, stats)
 	local rec = db.players[key]
 	if not rec then return end
-	rec.s, rec.t = stats, time()
+	rec.s, rec.t, rec.public = stats, time(), nil
 end
 
 local function Prune()
@@ -2499,6 +2584,7 @@ local function TeamList(side)
 		if not r.me and (side == "mine") == isMine then    -- your own line is pinned on top
 			local key = NameKey(r.name)
 			local rec = db.players[key]
+			if not (rec and rec.s) then rec = PublicRecord(r.name) or rec end
 			local e = { name = r.name, class = r.class or (rec and rec.class), key = key, rec = rec,
 				met = (r.guid and db.met[r.guid]) or db.met[key], order = -1, kbg = -1 }
 			if rec and InBattleground() then rec.hostile = not isMine end    -- the roster knows the side
@@ -2593,7 +2679,7 @@ local function TeamRowTooltip(self)
 		if v then GameTooltip:AddLine(v.text .. (e.I.style and ", " .. e.I.style.main or ""), v.color[1], v.color[2], v.color[3]) end
 		if e.I.advice and not e.you then GameTooltip:AddLine(e.I.advice.text, 1, 0.82, 0, true) end
 	else
-		GameTooltip:AddLine("Not seen yet", 0.5, 0.5, 0.5)
+		GameTooltip:AddLine("No statistics", 0.5, 0.5, 0.5)
 	end
 	if e.met and not e.you then
 		GameTooltip:AddLine(("With you %s   Against you %s"):format(Record(e.met[1], e.met[2]), Record(e.met[3], e.met[4])), 0.5, 0.5, 0.5)
@@ -2795,7 +2881,15 @@ function Team.Refresh()
 		if #list > TEAM_ROWS then
 			text = text .. (", showing %d-%d (scroll for more)"):format(Team.offset + 1, math.min(#list, Team.offset + TEAM_ROWS))
 		end
-		if loaded < #list then text = text .. ". Players load when they are in view." end
+		if enemy then
+			if PublicDate() then
+				text = text .. ". Statistics from Blizzard, " .. PublicDate()
+			elseif loaded < #list then
+				text = text .. ". The game hides enemies during a match"
+			end
+		elseif loaded < #list then
+			text = text .. ". Players load when they are in view."
+		end
 		Team.status:SetText(text)
 	end
 end
@@ -3199,6 +3293,15 @@ local function OpenByName(wanted)
 			end
 			return
 		end
+	end
+	local public = PublicRecord((wanted:gsub("(%S+)", function(w) return w:sub(1, 1):upper() .. w:sub(2) end)))
+	if public then
+		local key = NameKey(public.name)
+		db.players[key] = public
+		if public.publicRank then SetRank(public, public.publicRank) end
+		UI.unit = nil
+		Open(key, false)
+		return
 	end
 	print(("BG Check: nothing stored for \"%s\" yet. They have to be in view once (target, mouseover or the same battleground)."):format(wanted))
 end

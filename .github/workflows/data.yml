@@ -1,9 +1,12 @@
 # Refreshes the public statistics (BGCheck_Data) from the Blizzard API and keeps them on the "data" branch.
 # That branch is one commit, replaced each time, so old statistics are not kept.
+#  - every week, then the last version is published again with the new statistics;
 #  - by hand: a commit on main whose message has [data], [data 300] (only 300 players) or [data seed]
 name: Data
 
 on:
+  schedule:
+    - cron: "23 3 * * 3"    # every Wednesday, 03:23 UTC
   push:
     branches: [main]
   workflow_dispatch:
@@ -43,3 +46,21 @@ jobs:
           cd out && git init -q -b data && git add -A
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Statistics of $(date -u +%F)"
           git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" data
+
+  publish:
+    needs: data
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          cp tools/release.sh /tmp/release-bgcheck.sh
+          # the last real version, not main, which can have unfinished work
+          last=$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9.]+$' | head -1)
+          export NOTE="Player statistics refreshed on $(date -u +%F)."
+          bash /tmp/release-bgcheck.sh "$last-$(date -u +%Y%m%d)" "$last^{commit}"
