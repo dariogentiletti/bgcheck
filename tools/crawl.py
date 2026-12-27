@@ -85,6 +85,7 @@ class Crawl:
         self.words, self.names, self.tried = iter(()), collections.deque(), set()
         self.boards, self.people = None, []
         self.discover_calls = 0
+        self.noted = set()          # everyone in the inbox
 
     def note(self, p):
         if p[GUILD] not in ("", "?") and p[CHECK] and p[LVL] >= 50:
@@ -231,15 +232,17 @@ class Crawl:
                     continue
             elif p[GUILD] == "?" and p[BGS] >= 5: q["profile"].append((1, -p[BGS], s))
             if not p[CHECK]:
-                y = self.yields.get(p[GUILD], (0, 0))
-                hope = (y[1] + 1) / (y[0] + 3) * (1 if p[LVL] >= 60 else 0.5 if p[LVL] >= 50 or not p[LVL] else 0.15)
-                q["unread"].append((-(p[SEEN] or 0), -hope, s))
+                if not p[CLS] and not p[GUILD]: hope = 0.8       # names from old rankings: 79% of them have battlegrounds
+                else:
+                    y = self.yields.get(p[GUILD], (0, 0))
+                    hope = (y[1] + 1) / (y[0] + 3) * (1 if p[LVL] >= 60 else 0.5 if p[LVL] >= 50 or not p[LVL] else 0.15)
+                q["unread" if p[SEEN] or hope >= 0.2 else "later"].append((-(p[SEEN] or 0), -hope, s))
                 continue
             due = p[CHECK] + p[EVERY] - t
             if p[BGS] > 0:
                 if due <= 0: q["refresh"].append((due, -p[BGS], s))
                 if p[BGS] >= 5 and p[FULL] + DETAIL_DAYS <= t:      # the spec matters most for those who may be healers
-                    q["detail"].append((p[CLS] not in HEALER_CLASSES, p[FULL], -p[BGS], s))
+                    q["detail" if p[CLS] in HEALER_CLASSES else "extra"].append((p[FULL], -p[BGS], s))
             elif due <= 0: q["idle"].append((due, s))
         for s, g in self.g.items():
             if not g[GDAY]: q["newguild"].append((s,))
@@ -247,10 +250,10 @@ class Crawl:
         for k in q: q[k].sort(reverse=True)       # taken from the end
         return q
 
-    READ = dict(profile="read_profile", unread="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail",
+    READ = dict(profile="read_profile", unread="read_stats", later="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail", extra="read_detail",
                 newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", retail="read_retail")
     # Share of each kind while there is work of that kind; what is not used goes to the others.
-    SHARE = dict(profile=6, newguild=8, refresh=10, unread=9, detail=4, roster=2, idle=1, discover=6)
+    SHARE = dict(profile=14, newguild=8, refresh=12, unread=24, detail=4, extra=2, roster=2, later=3, idle=1, discover=4)
 
     def discover(self, n):
         """The next n steps towards unknown guilds."""
@@ -333,6 +336,7 @@ class Crawl:
         """Lines 'b First Last' (seen in a battleground), 'w First Last' (seen in the world), 'g Guild Name'."""
         if not path or not os.path.exists(path): return
         seen = known = 0
+        self.noted = set()
         for row in open(path, encoding="utf-8"):
             kind, _, name = row.strip().partition(" ")
             name = name.strip()
@@ -341,6 +345,7 @@ class Crawl:
                 self.g.setdefault(guild_slug(name), [name, "", 0, 0, 0])
                 continue
             s = slug(name)
+            self.noted.add(s)
             p = self.p.get(s)
             if kind == "b" and not (p and p[SEEN]):
                 seen += 1
@@ -367,7 +372,14 @@ def summary(players, guilds):
     return dict(c)
 
 
-def report(region, players, guilds):
+def coverage(players, noted):
+    """What is known about the players that BG Check users met in the game."""
+    met = [players[s] for s in noted if s in players]
+    n = [sum(1 for p in met if p[BGS] > 0 and p[CLS]), sum(p[BGS] == 0 for p in met), sum(p[BGS] == -2 for p in met)]
+    return f"of {len(noted):,} players met in the game {n[0]:,} with statistics ({100 * n[0] // max(1, len(noted))}%), {n[1]:,} without battlegrounds, {n[2]:,} not found, {len(noted) - sum(n):,} not read yet"
+
+
+def report(region, players, guilds, noted):
     """A few totals for the page of the working data."""
     s = summary(players, guilds)
     games = collections.Counter()
@@ -377,6 +389,7 @@ def report(region, players, guilds):
     with open(f"report-{region}.txt", "w") as f:
         f.write(f"{region}: {s.get('with battlegrounds', 0):,} players with battlegrounds (Horde {s.get('Horde', 0):,}, Alliance {s.get('Alliance', 0):,}), "
                 f"{s.get('names', 0):,} names of which {s.get('unread', 0):,} not read yet, {s.get('guilds', 0):,} guilds; games Horde {games['H']:,}, Alliance {games['A']:,}; "
+                f"{coverage(players, noted)}; "
                 f"{time.strftime('%Y-%m-%d %H:%M', time.gmtime())} UTC\n")
 
 
@@ -404,11 +417,12 @@ if __name__ == "__main__":
         c.words = walk()
     def keep():
         save(a.state, players, guilds, meta)
-        report(a.region, players, guilds)
+        report(a.region, players, guilds, c.noted)
         if subprocess.run(a.keep, shell=True).returncode: print("::warning::could not store the working file", flush=True)
     try: c.run(t0 + a.hours * 3600, a.calls, a.discover, keep if a.keep else None)
     finally:
         save(a.state, players, guilds, meta)
-        report(a.region, players, guilds)
+        report(a.region, players, guilds, c.noted)
+    print(coverage(players, c.noted))
     print("end:", summary(players, guilds), dict(c.count), dict(api.codes), f"{time.time() - t0:.0f}s, {api.calls} calls")
     if api.calls > 200 and api.codes[200] + api.codes[404] < api.calls * 0.7: sys.exit("too many failed requests")
