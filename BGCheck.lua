@@ -3476,6 +3476,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 		BuildMinimapButton()
 		HookUnitMenu()
 		db.tx, db.ty = nil, nil
+		PublicInfo()    -- loads the lists behind the loading screen, not in the middle of a fight
 		C_Timer.After(12, PruneNames)
 		C_Timer.After(60, function() if IsInGuild and IsInGuild() then ShareNames("GUILD") end end)
 	elseif event == "PLAYER_ENTERING_WORLD" then
