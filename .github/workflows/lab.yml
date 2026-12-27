@@ -1,0 +1,21 @@
+name: Lab
+on:
+  push:
+    branches: [lab]
+permissions:
+  contents: write
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u lab.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out
+          path: out.json
+          retention-days: 1
