@@ -2,6 +2,7 @@ package-as: BGCheck
 
 ignore:
   - tests
+  - tools
   - README.md
   - CHANGES.md
 
