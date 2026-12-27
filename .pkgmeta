@@ -2,6 +2,7 @@ package-as: BGCheck
 
 move-folders:
   BGCheck/BGCheck_Data: BGCheck_Data
+  BGCheck/BGCheck_Data_US: BGCheck_Data_US
 
 ignore:
   - tests

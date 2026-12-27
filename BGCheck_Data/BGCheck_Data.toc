@@ -1,7 +1,8 @@
 ## Interface: 16001
-## Title: BG Check: statistics
-## Notes: Public battleground statistics for BG Check. Source: Blizzard Entertainment, World of Warcraft API.
+## Title: BG Check: EU players
+## Notes: Public battleground statistics of European players, for BG Check. Source: Blizzard Entertainment, World of Warcraft API.
 ## Version: @project-version@
+## LoadOnDemand: 1
+## Dependencies: BGCheck
 
-EU_Horde.lua
-EU_Alliance.lua
+Data.lua

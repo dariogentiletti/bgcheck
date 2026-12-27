@@ -169,7 +169,7 @@ class Crawl:
             p = self.p.get(key)
             if not p: return
             if x["name"]: p[NAME] = x["name"]
-            p[CLS], p[FAC], p[LVL], p[GUILD] = x["cls"] or p[CLS], x["fac"], x["lvl"], x["guild"]
+            p[CLS], p[FAC], p[LVL], p[GUILD] = x["cls"] or p[CLS], x["fac"], x["lvl"], x["guild"]    # "" is no guild, "?" not known
             if x["guild"] and x["guild"] not in self.g: self.g[x["guild"]] = [x["gname"], x["fac"], 0, 0, 0]
         elif kind == "detail":
             p = self.p.get(key)
@@ -220,12 +220,19 @@ class Crawl:
     def queues(self):
         t, q = self.today, collections.defaultdict(list)
         for s, p in self.p.items():
+            # who they are: first for names seen in the game, then for players whose guild may be new; a name without
+            # class from an old list is only asked about once it turns out to play battlegrounds
             if not p[CLS] or not p[FAC]:
-                if p[BGS] != -2 or p[CHECK] + p[EVERY] <= t: q["profile"].append((-(p[SEEN] or 0), 0, s))
-                continue
+                if p[BGS] == -2:
+                    if p[CHECK] + p[EVERY] <= t: q["profile"].append((2, 0, s))
+                    continue
+                if p[SEEN] or p[BGS] > 0:
+                    q["profile"].append((0, -(p[SEEN] or 0), s))
+                    continue
+            elif p[GUILD] == "?" and p[BGS] >= 5: q["profile"].append((1, -p[BGS], s))
             if not p[CHECK]:
                 y = self.yields.get(p[GUILD], (0, 0))
-                hope = (y[1] + 1) / (y[0] + 3) * (1 if p[LVL] >= 60 else 0.5 if p[LVL] >= 50 else 0.15)
+                hope = (y[1] + 1) / (y[0] + 3) * (1 if p[LVL] >= 60 else 0.5 if p[LVL] >= 50 or not p[LVL] else 0.15)
                 q["unread"].append((-(p[SEEN] or 0), -hope, s))
                 continue
             due = p[CHECK] + p[EVERY] - t
@@ -233,7 +240,6 @@ class Crawl:
                 if due <= 0: q["refresh"].append((due, -p[BGS], s))
                 if p[BGS] >= 5 and p[FULL] + DETAIL_DAYS <= t:      # the spec matters most for those who may be healers
                     q["detail"].append((p[CLS] not in HEALER_CLASSES, p[FULL], -p[BGS], s))
-                if p[GUILD] == "?" and p[BGS] >= 5: q["profile"].append((1, -p[BGS], s))
             elif due <= 0: q["idle"].append((due, s))
         for s, g in self.g.items():
             if not g[GDAY]: q["newguild"].append((s,))

@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: BG Check: US players
+## Notes: Public battleground statistics of American players, for BG Check. Source: Blizzard Entertainment, World of Warcraft API.
+## Version: @project-version@
+## LoadOnDemand: 1
+## Dependencies: BGCheck
+
+Data.lua

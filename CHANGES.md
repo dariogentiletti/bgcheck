@@ -1,3 +1,10 @@
+## 1.2.0
+- Many more players: the lists now cover far more of the people you meet, on every EU ruleset, and are refreshed every day
+- Always the newest numbers: what the game shows or what the lists have, whichever is more recent
+- "With you" and "Vs you" now work during the match
+- New medians from Blizzard's data; healers are compared with healers, and objectives in Arathi Basin and Darkspear Islands with real numbers
+- Players missing from the lists are found faster: BG Check notes their names (nothing else). `/bgc share` turns it off
+
 ## 1.1.0
 - Enemy team: the team overview now shows enemies too, from public statistics by Blizzard (EU for now, refreshed every week)
 - `/bgc First Last` works for players you never met

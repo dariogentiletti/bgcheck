@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install lupa && python3 tests/test_addon.py && python3 tests/test_crawl.py | tail -5
+      - run: pip install lupa && python3 tests/test_addon.py && python3 tests/test_crawl.py
   curseforge-key:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
