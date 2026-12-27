@@ -20,13 +20,12 @@ def get(path):
 for slug in sys.argv[1:]:
     base = "/profile/wow/character/" + slug
     c, j, t = get(base)
-    print("\n==", slug, "profile", c, round(t, 2), {k: (v if not isinstance(v, dict) else v.get("name") or v.get("type") or "{}") for k, v in (j or {}).items()} if j else "")
-    c, j, t = get(base + "/pvp-summary"); print("pvp", c, json.dumps(j)[:500] if j else "")
-    c, j, t = get(base + "/achievements/statistics"); print("stats", c, round(t, 2))
+    for k in ("guild", "active_spec", "active_title", "race", "last_login_timestamp", "average_item_level", "equipped_item_level"): print(slug, k, json.dumps((j or {}).get(k))[:300])
+    c, j, t = get(base + "/pvp-summary"); print("pvp", {k: v for k, v in (j or {}).items() if k not in ("_links", "character", "pvp_map_statistics")})
+    c, j, t = get(base + "/specializations"); print("spec", c, json.dumps(j)[-900:] if j else "")
+    c, j, t = get(base + "/achievements/statistics")
     def walk(n, p=""):
-        for s in n.get("statistics", []):
-            if "Player vs" in p or "attleground" in p or "PvP" in p or s["id"] in (588, 319, 320) or "healing" in s["name"].lower() or "damage" in s["name"].lower():
-                print(p, "|", s["id"], s["name"], s.get("quantity"))
+        for s in n.get("statistics", []): print(p, "|", s["id"], s["name"], s.get("quantity"))
         for k in ("categories", "sub_categories"):
             for x in n.get(k, []): walk(x, p + "/" + x["name"])
-    if j: walk(j)
+    walk({"categories": [x for x in j["categories"] if x["name"] in ("Kills", "Character", "Combat")] + [{"name": "ALL " + ", ".join(x["name"] for x in j["categories"])}]})
