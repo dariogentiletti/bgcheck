@@ -898,19 +898,20 @@ local function NameKey(name)
 	return name .. "-" .. Realm()
 end
 
-local function UnitKey(unit)
-	local name, realm = UnitName(unit)
-	if not name then return nil end
-	-- Forever returns the last name as UnitName's second value.
-	if realm and realm ~= "" then return name .. "-" .. realm, name .. " " .. realm end
-	return NameKey(name), name
-end
-
 -- Forever runs the Midnight API, where some values in battlegrounds come back
 -- "secret" and error on comparison. Plain() keeps only readable ones.
 local function Plain(v)
 	if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
 	return v
+end
+
+local function UnitKey(unit)
+	local name, realm = UnitName(unit)
+	name, realm = Plain(name), Plain(realm)
+	if not name or name == UNKNOWNOBJECT then return nil end    -- hidden, or not loaded yet
+	-- Forever returns the last name as UnitName's second value.
+	if realm and realm ~= "" then return name .. "-" .. realm, name .. " " .. realm end
+	return NameKey(name), name
 end
 
 -- Players from the lists of public statistics: one addon per region, loaded
@@ -2315,7 +2316,7 @@ local function TipLines(tooltip)
 	local rec = db.players[key]
 	local fresh = rec and rec.s and rec.t and (time() - rec.t) < STALE
 	if not fresh and not UnitIsUnit(unit, "player") then AutoRead(unit, key, name) end
-	rec = db.players[key]
+	rec = Freshest(key, name)    -- from the lists at once, also in a fight or from afar
 	if not (rec and rec.s) then return end
 
 	local I = Insights(rec)
@@ -3461,6 +3462,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 			db.matches = db.matches or {}
 			if (db.v or 0) < 3 then
 				for _, rec in ipairs(db.matches) do rec.marks = nil end    -- counted the whole team's
+				if UNKNOWNOBJECT then db.players[UNKNOWNOBJECT .. "-"], db.players[UNKNOWNOBJECT] = nil, nil end
 			end
 			db.v = 3
 			db.streak = db.streak or {}

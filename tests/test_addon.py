@@ -233,6 +233,17 @@ BGCheckDB.players["Enemy-One"] = mine; SlashCmdList.BGCHECK("enemy one")
 assert(mine.s.all.g == 130 and mine.s.epics == 9 and mine.s.wsg.w == 30 and mine.t < time() - 3600, "older reading kept")
 mine.s.all.g = 131; mine.s.wsg.w = 31; SlashCmdList.BGCHECK("enemy one"); assert(mine.s.wsg.w == 31, "newer reading overwritten")
 BGCheckDB.players["Enemy-One"] = nil
+-- mouseover in a fight: nobody can be read, the lists still answer; a name that is not loaded yet is nobody
+do
+  local name, combat = UnitName, InCombatLockdown
+  UnitName = function(u) if u == "player" then return "Er", "Gnomo" end return "Enemy", "One" end
+  InCombatLockdown = function() return true end
+  tips = {}; tipHook(GameTooltip); assert(table.concat(tips, " "):find("BG"), "no tooltip from the lists")
+  assert(not BGCheckDB.players["Enemy-One"], "a glance stored a record")
+  UNKNOWNOBJECT = "Unknown"; UnitName = function(u) if u == "player" then return "Er", "Gnomo" end return "Unknown" end; InCombatLockdown = combat
+  tips = {}; tipHook(GameTooltip); assert(#tips == 0 and not BGCheckDB.players["Unknown-"], "a player without a name")
+  UnitName = name
+end
 -- names: around you, heard from others, not when already listed or switched off
 ev(nil, "NAME_PLATE_UNIT_ADDED", "nameplate1"); assert(BGCheckDB.guilds["Some Guild"], "guild name not noted")
 ev(nil, "CHAT_MSG_ADDON", "BGCHECK", "b:New Person;Enemy One;Bad|Name;One"); assert(BGCheckDB.names["New Person"] and not BGCheckDB.names["Bad|Name"] and not BGCheckDB.names["One"], "heard names")

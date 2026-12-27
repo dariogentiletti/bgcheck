@@ -1192,3 +1192,7 @@ g Легион Госпожи
 g Проект Разгном
 g ТЕМРЯВА
 g Таверна кому за ЗО
+b Yvos Shammy
+b Rogue Sama
+w Godfrey Darkhammer
+b Tuff Tuffing
