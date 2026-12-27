@@ -2574,17 +2574,38 @@ local function SaveMatch(winner, duration)
 	bg.record = rec
 end
 
--- Marks of Honor arrive as loot when the match ends.
-local MARK_ITEMS = { "item:20558:", "item:20559:", "item:20560:" }
+-- Marks of Honor arrive as loot when the match ends. The chat shows everyone's,
+-- so only the lines that start like your own count ("You receive loot: ").
+local OnLoot
+do
+	local MARK_ITEMS = { "item:20558:", "item:20559:", "item:20560:" }
+	local mine
 
-local function OnLoot(msg)
-	if not bg or type(msg) ~= "string" then return end
-	local isMark = msg:find("Mark of Honor", 1, true) ~= nil
-	for _, id in ipairs(MARK_ITEMS) do
-		if msg:find(id, 1, true) then isMark = true end
+	local function Mine(msg)
+		if not mine then
+			mine = {}
+			for _, key in ipairs({ "LOOT_ITEM_SELF", "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_CREATED_SELF" }) do
+				local start = type(_G[key]) == "string" and _G[key]:match("^(.-)%%")
+				if start and start ~= "" then mine[#mine + 1] = start end
+			end
+			if #mine == 0 then mine[1] = "You " end
+		end
+		for _, start in ipairs(mine) do
+			if msg:sub(1, #start) == start then return true end
+		end
+		return false
 	end
-	if isMark then
-		bg.marks = bg.marks + (tonumber(msg:match("|h|rx(%d+)")) or 1)
+
+	function OnLoot(msg)
+		msg = Plain(msg)
+		if not bg or type(msg) ~= "string" or not Mine(msg) then return end
+		local isMark = msg:find("Mark of Honor", 1, true) ~= nil
+		for _, id in ipairs(MARK_ITEMS) do
+			if msg:find(id, 1, true) then isMark = true end
+		end
+		if isMark then
+			bg.marks = bg.marks + (tonumber(msg:match("|h|rx(%d+)")) or 1)
+		end
 	end
 end
 
@@ -3426,10 +3447,13 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 		if arg1 == ADDON then
 			BGCheckDB = BGCheckDB or {}
 			db = BGCheckDB
-			db.v = 2
 			db.players = db.players or {}
 			db.met = db.met or {}
 			db.matches = db.matches or {}
+			if (db.v or 0) < 3 then
+				for _, rec in ipairs(db.matches) do rec.marks = nil end    -- counted the whole team's
+			end
+			db.v = 3
 			db.streak = db.streak or {}
 			db.names, db.guilds = db.names or {}, db.guilds or {}
 			HookTooltip()

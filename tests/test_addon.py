@@ -152,7 +152,11 @@ end
 curMap = "Warsong Gulch"
 ev(nil, "PLAYER_ENTERING_WORLD"); run()
 ev(nil, "PVP_MATCH_ACTIVE")
+LOOT_ITEM_SELF, LOOT_ITEM_PUSHED_SELF = "You receive loot: %s.", "You receive item: %s."
+ev(nil, "CHAT_MSG_LOOT", "Foe Bar receives item: |cffffffff|Hitem:20558::::|h[Warsong Gulch Mark of Honor]|h|rx3.")
 ev(nil, "CHAT_MSG_LOOT", "You receive item: |cffffffff|Hitem:20558::::|h[Warsong Gulch Mark of Honor]|h|rx3.")
+ev(nil, "CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:118::::|h[Minor Healing Potion]|h|r.")
+ev(nil, "CHAT_MSG_LOOT", "Yourself Too receives loot: |cffffffff|Hitem:20558::::|h[Warsong Gulch Mark of Honor]|h|rx3.")
 ev(nil, "UPDATE_BATTLEFIELD_SCORE")
 ev(nil, "PVP_MATCH_COMPLETE", 1, 605)
 curMap = nil

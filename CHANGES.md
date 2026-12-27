@@ -4,6 +4,7 @@
 - "With you" and "Vs you" now work during the match
 - New medians from Blizzard's data; healers are compared with healers, and objectives in Arathi Basin and Darkspear Islands with real numbers
 - Players missing from the lists are found faster: BG Check notes their names (nothing else). `/bgc share` turns it off
+- The recap counts only your own Marks of Honor
 
 ## 1.1.0
 - Enemy team: the team overview now shows enemies too, from public statistics by Blizzard (EU for now, refreshed every week)
