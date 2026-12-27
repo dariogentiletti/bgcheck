@@ -30,7 +30,7 @@ class World:
             return {"achievements": [{"id": 1, "name": {"en_GB": "Band BBB", "de_DE": "Kein Haus", "xx_XX": "Band CCC"}}, {"id": 2, "name": {"en_GB": "Level 10"}}]} if "achievement" in path else None
         if "/pvp-season" in path or "/pvp-region" in path:
             link = lambda x: {"href": f"https://eu.api.blizzard.com/data/wow/pvp-season/{x}?namespace=x"}
-            if namespace != "dynamic-classic": return None
+            if namespace != "dynamic-classic" or "region" in path: return None
             if path.endswith("pvp-season/index"): return {"_links": {"self": link("")}, "seasons": [{"key": link("7")}], "current_season": {"key": link("9"), "id": 9}}
             if path.endswith("/9"): return {"leaderboards": link("9/pvp-leaderboard/index"), "rewards": link("9/pvp-reward/index")}
             if path.endswith("leaderboard/index"): return {"leaderboards": [{"key": link("9/pvp-leaderboard/3v3"), "name": "3v3"}]}
