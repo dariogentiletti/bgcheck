@@ -1,39 +1,58 @@
 import json, random, collections, concurrent.futures as cf, urllib.request, urllib.parse, urllib.error, time
-import api
 from api import get, codes, TOKEN
-random.seed(3)
-p = get("/profile/wow/character/big-stickz"); print("PROFILE", json.dumps(p, ensure_ascii=False)[:2600])
-r = get("/data/wow/guild/scripted/roster"); print("ROSTER", json.dumps({k: v for k, v in r.items() if k != "members"}, ensure_ascii=False)[:600]); print(json.dumps(r["members"][0], ensure_ascii=False)[:900])
-def raw(url):
+random.seed(11)
+def raw(path, ns, region="eu"):
+    url = f"https://{region}.api.blizzard.com{urllib.parse.quote(path)}?namespace={ns}-{region}&locale=en_US"
+    time.sleep(.65)
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + TOKEN}), timeout=30) as f: return f.status, json.load(f)
     except urllib.error.HTTPError as e: return e.code, None
-    except Exception as e: return str(e), None
-for path in ("/data/wow/search/character?name_search=stickz", "/data/wow/search/profile?name=stickz", "/profile/wow/search/character?name=stickz", "/profile/wow/character/search?name=stickz",
-             "/data/wow/search/guild?name=scripted", "/data/wow/search/realm?_page=1", "/data/wow/search/connected-realm?_page=1", "/profile/wow/character?name=stickz", "/data/wow/guild?name=scripted", "/data/wow/guild/", "/profile/wow/character/"):
-    for ns in ("profile", "dynamic"):
-        sep = "&" if "?" in path else "?"
-        c, j = raw(f"https://eu.api.blizzard.com{path}{sep}namespace={ns}-forever-eu&locale=en_US"); print(ns, path, c, json.dumps(j)[:200] if j else ""); time.sleep(.7)
-# guild names that top raiding guilds use in retail
-hof = {}
-c, j = raw("https://eu.api.blizzard.com/data/wow/journal-instance/index?namespace=static-eu&locale=en_US")
-raids = ["uldir","battle-of-dazaralor","crucible-of-storms","the-eternal-palace","nyalotha-the-waking-city","castle-nathria","sanctum-of-domination","sepulcher-of-the-first-ones","vault-of-the-incarnates","aberrus-the-shadowed-crucible","amirdrassil-the-dreams-hope","nerubar-palace","liberation-of-undermine","manaforge-omega"]
-for raid in raids:
-    for f in ("horde","alliance"):
-        c, j = raw(f"https://eu.api.blizzard.com/data/wow/leaderboard/hall-of-fame/{raid}/{f}?namespace=dynamic-eu&locale=en_US"); time.sleep(.7)
-        for e in (j or {}).get("entries", []): hof.setdefault(e["guild"]["name"], e.get("region"))
-print("hall of fame names", len(hof), collections.Counter(hof.values()), flush=True)
-def slug(n): return n.lower().replace("'", "").replace(" ", "-")
-sample = set(json.load(open("guilds_sample.json"))); hs = {slug(n) for n in hof}
-print("recall on the 498 guilds", len(sample & hs), sorted(sample & hs)[:20])
-sets = json.load(open("probe_sets.json")); sets["hof"] = random.sample(sorted(hs), min(200, len(hs)))
-out = {}
+    except Exception as e: return str(e)[:80], None
+def slug(n): return "-".join(n.lower().replace("'", "").split())
 def probe(s):
     j = get(f"/data/wow/guild/{s}/roster")
     if not j: return s, None
-    m = j.get("members", []); return s, [j["guild"]["faction"]["type"][0], len(m), sum(x["character"].get("level", 0) >= 50 for x in m), sum(x["character"].get("level", 0) == 60 for x in m)]
-for k, v in sets.items():
-    with cf.ThreadPoolExecutor(6) as pool: res = dict(pool.map(probe, v))
-    h = [x for x in res.values() if x]; out[k] = res
-    print(k, "tried", len(v), "hits", len(h), "with 10+ at 50:", sum(x[2] >= 10 for x in h), "lvl50+ members", sum(x[2] for x in h), "lvl60", sum(x[3] for x in h), "H/A", collections.Counter(x[0] for x in h), flush=True)
-json.dump({"probe": out, "hof": hof}, open("out.json", "w"), ensure_ascii=False); print(dict(codes))
+    m = j.get("members", []); return s, [j["guild"]["faction"]["type"][0], len(m), sum(x["character"].get("level", 0) >= 50 for x in m)]
+def test(label, names):
+    names = sorted(set(names)); names = random.sample(names, min(120, len(names)))
+    with cf.ThreadPoolExecutor(6) as pool: res = dict(pool.map(probe, [slug(n) for n in names]))
+    h = [x for x in res.values() if x]
+    print("==", label, "tried", len(names), "hits", len(h), "lvl50+", sum(x[2] for x in h), "with 10+:", sum(x[2] >= 10 for x in h), names[:12], flush=True)
+def guilds_of(chars, ns):
+    out = []
+    for realm, name in chars:
+        c, j = raw(f"/profile/wow/character/{realm}/{name.lower()}", ns)
+        if j and j.get("guild"): out.append(j["guild"]["name"])
+    return out
+# retail mythic+ boards
+c, j = raw("/data/wow/connected-realm/index", "dynamic"); crs = [x["href"].split("/connected-realm/")[1].split("?")[0] for x in (j or {}).get("connected_realms", [])]
+print("retail connected realms", c, len(crs), crs[:5], flush=True)
+chars = []
+for cr in random.sample(crs, min(4, len(crs))):
+    c, j = raw(f"/data/wow/connected-realm/{cr}/mythic-leaderboard/index", "dynamic"); lb = (j or {}).get("current_leaderboards", [])
+    print("mythic index", cr, c, len(lb), json.dumps(lb[:1])[:200])
+    if lb:
+        p = lb[0]["key"]["href"].split("?")[0].split("blizzard.com")[1]; c, j = raw(p, "dynamic"); g = (j or {}).get("leading_groups", [])
+        m = [(x["profile"]["realm"]["slug"], x["profile"]["name"]) for y in g for x in y["members"]]
+        print("board", p, c, "groups", len(g), "members", len(m), "distinct", len(set(m))); chars += random.sample(sorted(set(m)), min(35, len(set(m))))
+gr = guilds_of(chars, "profile"); print("retail characters", len(chars), "guilds", len(set(gr)), flush=True); test("retail", gr)
+# classic versions
+for ns in ("classic", "classic1x", "classicann"):
+    c, j = raw("/data/wow/pvp-region/index", "dynamic-" + ns); print(ns, "pvp-region", c, json.dumps(j)[:300] if j else "")
+    c2, k = raw("/data/wow/pvp-season/index", "dynamic-" + ns); print(ns, "pvp-season", c2, json.dumps(k)[:300] if k else "")
+    c3, k3 = raw("/data/wow/connected-realm/index", "dynamic-" + ns); print(ns, "realms", c3, len((k3 or {}).get("connected_realms", [])))
+    chars = []
+    for r in (j or {}).get("pvp_regions", [])[:3]:
+        rid = r["href"].split("/pvp-region/")[1].split("?")[0]
+        c, s = raw(f"/data/wow/pvp-region/{rid}/pvp-season/index", "dynamic-" + ns); ids = [x["id"] for x in (s or {}).get("seasons", [])]
+        print(ns, "region", rid, "seasons", ids)
+        if not ids: continue
+        c, b = raw(f"/data/wow/pvp-region/{rid}/pvp-season/{max(ids)}/pvp-leaderboard/index", "dynamic-" + ns)
+        for x in (b or {}).get("leaderboards", [])[:4]:
+            nm = x.get("name") or x["key"]["href"].split("/pvp-leaderboard/")[1].split("?")[0]
+            c, e = raw(f"/data/wow/pvp-region/{rid}/pvp-season/{max(ids)}/pvp-leaderboard/{nm}", "dynamic-" + ns); en = (e or {}).get("entries", [])
+            print(ns, nm, c, len(en), json.dumps(en[:1])[:300]); chars += [(y["character"]["realm"]["slug"], y["character"]["name"]) for y in en if y.get("character", {}).get("name")]
+    if chars:
+        chars = random.sample(sorted(set(chars)), min(130, len(set(chars)))); g = guilds_of(chars, "profile-" + ns); print(ns, "characters", len(chars), "guilds", len(set(g)), flush=True)
+        if g: test(ns, g)
+json.dump({}, open("out.json", "w")); print(dict(codes))
