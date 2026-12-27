@@ -1,0 +1,45 @@
+# Refreshes the public statistics (BGCheck_Data) from the Blizzard API and keeps them on the "data" branch.
+# That branch is one commit, replaced each time, so old statistics are not kept.
+#  - by hand: a commit on main whose message has [data], [data 300] (only 300 players) or [data seed]
+name: Data
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data
+
+jobs:
+  data:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[data')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      MSG: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Statistics so far
+        run: git clone -q --depth 1 --branch data "https://github.com/$GITHUB_REPOSITORY" out 2>/dev/null && rm -rf out/.git || mkdir -p out
+      - name: Starting names
+        if: contains(github.event.head_commit.message, '[data seed]')
+        run: python3 tools/seed_names.py eu out eu-pvp
+      - name: Read the statistics
+        run: |
+          limit=$(printf '%s' "$MSG" | grep -o '\[data [0-9]*\]' | head -1 | tr -dc 0-9 || true)
+          python3 tools/collect.py eu out --hours 5 --limit "${limit:-0}"
+      - name: Keep them
+        if: ${{ !cancelled() }}
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -la out out/BGCheck_Data || true
+          cd out && git init -q -b data && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Statistics of $(date -u +%F)"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" data
