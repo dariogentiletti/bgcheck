@@ -60,6 +60,11 @@ if __name__ == "__main__":
         if v[0] == "b": battle.add(name)
         if name not in have: have.add(name); new.append(f"{v[0]} {name}")
         elif v[0] == "b" and f"w {name}" in lines: lines[lines.index(f"w {name}")] = f"b {name}"
+    met = set(db.get("met") or {})
+    for key, rec in (db.get("players") or {}).items():
+        name = key.replace("-", " ", 1)
+        if not good(name, False) or name in have: continue
+        have.add(name); new.append(("b " if key in met or rec.get("guid") in met else "w ") + name)
     for name in db.get("guilds") or {}:
         if good(name, True) and name not in guilds: guilds.add(name); new.append(f"g {name}")
     lines = (lines + new)[-30000:]
