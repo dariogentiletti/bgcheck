@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and uploads a version to CurseForge and GitHub Releases, with fresh player lists and medians.
 # usage: release.sh TAG      run it in a checkout of the code to release; the tag is made when it does not exist yet
-# needs CF_API_KEY, GITHUB_OAUTH, GH_TOKEN, STATE_KEY. DRY=1 builds the zip without uploading or tagging.
+# needs CF_API_KEY, GITHUB_OAUTH, GH_TOKEN, KEY1, KEY2. DRY=1 builds the zip without uploading or tagging.
 set -euo pipefail
 tag=$1
 git config user.name "github-actions"
