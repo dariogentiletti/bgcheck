@@ -28,7 +28,7 @@ Two short lines on every player: verdict, style and win rate on the current map.
 - `/bgc share` helping to find new players on or off
 
 ## Good to know
-- Works on both factions. Spec, exact rank and gear need an inspect, so they are for your own faction only.
+- Works on both factions, in Europe and America. Gear needs an inspect, so it is shown for your own faction only.
 - The numbers of both teams come from lists of public statistics that ship with the addon and are refreshed every day. Your own side is also read live when it is near you; the newer reading counts.
 - "No data" means someone is new or has not been found yet.
 - The game stores lifetime totals only, so old games count as much as new ones.
