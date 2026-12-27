@@ -193,6 +193,9 @@ class Crawl:
             g[G50] = sum(m[2] >= 50 for m in members)
             for s, n, lvl, cls in members:
                 if lvl < MIN_LEVEL: continue
+                if slug(n) != s and slug(n) in self.p:      # known under an address made from the name
+                    twin = self.p.pop(slug(n))
+                    if s not in self.p or self.p[s][BGS] < twin[BGS]: self.p[s] = twin
                 p = self.p.get(s)
                 if not p:
                     if self.left_out(s): continue

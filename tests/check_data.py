@@ -58,8 +58,8 @@ if sixty > 3000: assert 2 <= share.get("Carry", 0) <= 14 and share.get("Weak", 0
 if len(sys.argv) > 3:
     sys.path.insert(0, os.path.join(HERE, "..", "tools"))
     from bg import *
-    players = load(sys.argv[3])[0]
-    by = {p[NAME]: p for p in players.values()}
+    from pack import listed
+    by = listed(load(sys.argv[3])[0])
     get = lua.eval('''function(n) local r = PUB(n); local s = r.s
       return r.class, r.faction, r.level, s.wsg.g, s.wsg.w, s.wsg.kb, s.wsg.hk, s.wsg.d, s.ab.g, s.ab.o[1], s.ab.o[2], s.av.hk, s.av.o[2], s.di.g, s.di.o[3], s.all.g, s.all.w, s.dw, s.dl, s.pot, s.band end''')
     for n in random.sample(sample, min(3000, len(sample))):

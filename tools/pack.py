@@ -44,11 +44,17 @@ def key(name):
 
 def lua_key(k): return "".join(chr(c) if 97 <= c <= 122 else "\\%03d" % c for c in k)
 
-def pack(region, players, folder, today):
-    chunks, count = collections.defaultdict(list), collections.Counter()
+def listed(players):
+    """The players that go into the lists, by name; one that was stored under two addresses counts once."""
+    out = {}
     for p in players.values():
         if p[BGS] <= 0 or not p[CHECK] or not p[CLS] or not p[FAC] or not numbers(p) or any(c in p[NAME] for c in "|]\n"): continue
-        chunks[key(p[NAME])].append(line(p)); count[p[FAC]] += 1
+        if p[NAME] not in out or out[p[NAME]][BGS] < p[BGS]: out[p[NAME]] = p
+    return out
+
+def pack(region, players, folder, today):
+    chunks, count = collections.defaultdict(list), collections.Counter()
+    for p in listed(players).values(): chunks[key(p[NAME])].append(line(p)); count[p[FAC]] += 1
     out = ["-- Data source: Blizzard Entertainment, World of Warcraft API. For use inside BG Check only.",
            "BGCheckPublicStats = BGCheckPublicStats or {}",
            f'BGCheckPublicStats["{region}"] = {{ v = 2, date = "{date_of(today).isoformat()}", time = {int(time.time())}, n = {sum(count.values())}, data = {{']
