@@ -10,20 +10,25 @@ class World:
     def __init__(self):
         self.calls, self.codes, self.chars, self.guilds = 0, collections.Counter(), {}, {}
         for g in range(120):
-            name = f"Guild {g}"
+            name = self.guild(g)
             self.guilds[guild_slug(name)] = [name, "HORDE" if g % 2 else "ALLIANCE", []]
         for i in range(4000):
-            n = f"Name{i} Sur{i}"; g = None if i % 14 == 0 else guild_slug(f"Guild {int(120 * random.random() ** 2)}")
+            n = f"Name{i} Sur{i}"; g = None if i % 14 == 0 else guild_slug(self.guild(int(120 * random.random() ** 2)))
             active = random.random() < 0.4
             c = dict(name=n, cls=random.choice(list(CLASSES)), lvl=60 if random.random() < .7 else random.randint(8, 59), guild=g, fac=self.guilds[g][1] if g else random.choice(["HORDE", "ALLIANCE"]),
                      games=random.randint(1, 300) if active else 0, pace=random.choice([0, 0, 1, 3, 10]) if active else 0)
             self.chars[slug(n)] = c
             if g: self.guilds[g][2].append(slug(n))
+    def guild(self, g): return f"Guild {g}" if g < 110 else "Band " + chr(65 + g - 110) * 3
     def step(self):
         for c in self.chars.values(): c["games"] += c["pace"]
-    def get(self, path, namespace="profile-forever"):
+    def get(self, path, namespace="profile-forever", locale="x"):
         self.calls += 1; self.codes[200] += 1
         a = path.split("/")
+        if "hall-of-fame" in path: return {"entries": [{"guild": {"name": n, "realm": {"name": "Realm"}}} for n in ("Band AAA", "Not There")]} if a[-1] == "horde" and a[-2] == "uldir" else None
+        if namespace == "static":
+            return {"achievements": [{"id": 1, "name": {"en_GB": "Band BBB", "de_DE": "Kein Haus", "xx_XX": "Band CCC"}}, {"id": 2, "name": {"en_GB": "Level 10"}}]} if "achievement" in path else None
+        if path == "/data/wow/realm/index": return {"realms": [{"name": {"en_GB": "Realm"}}]}
         if namespace == "dynamic":       # the retail game: 3 realms, 2 boards each, 60 characters on a board
             if path.endswith("connected-realm/index"): return {"connected_realms": [{"href": f"https://eu.api.blizzard.com/data/wow/connected-realm/{i}?namespace=x"} for i in range(3)]}
             if path.endswith("leaderboard/index"): return {"current_leaderboards": [{"key": {"href": f"https://eu.api.blizzard.com/data/wow/connected-realm/{a[4]}/mythic-leaderboard/{d}/period/9?namespace=x"}} for d in range(2)]}
@@ -89,4 +94,11 @@ c.run(time.time() + 60, max_calls=6000, max_discover=1500)
 print("guilds found from nothing:", len(guilds), "of", len(w2.guilds), dict(c.count))
 assert "guild-3" in guilds and len(guilds) >= 20 and c.count["new with battlegrounds"] > 300, "discovery does not work"
 assert c.count["noprobe"] > 0 and not any(g.startswith("nothing") for g in guilds)
+assert "band-aaa" in guilds and "band-bbb" in guilds and "band-ccc" not in c.source and "level-10" not in c.source, "names from the retail game"
+assert guilds["band-aaa"][GNAME] == "Band AAA" and c.score["hall"][1:] == [2, 1] and c.score["word"][1:] == [3, 2], c.score
+c.remember(); tried = c.count["guild names tried"]
+again = crawl.Crawl(w2, players, guilds, meta, 2); again.words = iter(["nothing", "guild-3", "guild-5"])
+again.run(time.time() + 60, max_calls=12000, max_discover=1500)
+print(c.score, c.luck(), "| next day:", again.count["guild names tried"], again.luck())
+assert again.count["guild names tried"] < tried / 4 and again.score["word"][1] == 4 - ("guild-5" in guilds and "guild-5" not in again.lucky), "tries the same names again"
 print("crawl ok")

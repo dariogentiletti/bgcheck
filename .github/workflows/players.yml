@@ -1,7 +1,11 @@
 # Reads players from the Blizzard API and keeps them in an encrypted working file (release "state").
-# A run ends by itself when everyone is up to date, so quiet days cost little.
-#  - four times a day
-#  - by hand: a commit on main whose message has [players eu 5] (region and hours) or [players eu 0.3 2] (and requests a second)
+#  - Every run starts the next one, so the reading goes on by itself. When everyone is up to date the next run waits
+#    for a new day; while there is more to read it starts at once.
+#  - The timetable below only starts it again if that chain ever breaks.
+#  - By hand: a commit on main whose message has [players all], [players eu 5] (region and hours) or [players eu 0.3 2]
+#    (and requests a second).
+#  - To stop it for good: Actions > Players > ... > Disable workflow.
+# The first run that ends on a day also publishes the day's lists (release.yml).
 name: Players
 
 on:
@@ -9,6 +13,11 @@ on:
     - cron: "10 1,7,13,19 * * *"
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      after:
+        description: Do not read before this time (seconds since 1970)
+        default: "0"
 
 permissions:
   contents: write
@@ -21,6 +30,8 @@ jobs:
     timeout-minutes: 355
     concurrency:      # one at a time, the next one waits (here and not above, so that other commits do not push it out)
       group: players
+    outputs:
+      after: ${{ steps.read.outputs.after }}
     env:
       BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
       BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
@@ -28,29 +39,65 @@ jobs:
       KEY2: ${{ secrets.CF_API_KEY }}
       GH_TOKEN: ${{ github.token }}
       MSG: ${{ github.event.head_commit.message }}
+      AFTER: ${{ inputs.after }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main       # the newest tools, also when this run had to wait
       - name: Read
+        id: read
         run: |
+          wait=$(( ${AFTER:-0} - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then
+            echo "everyone is up to date, waiting for $(( wait / 60 )) minutes"
+            if [ "$wait" -gt 19800 ]; then sleep 19800; echo "after=$AFTER" >> "$GITHUB_OUTPUT"; else sleep "$wait"; fi
+            exit 0        # the next run reads
+          fi
+          more=0
           read_region() {      # region, hours, steps for finding guilds
             tools/state.sh get "$1" "$1.gz"
             if [ "$1" = eu ]; then      # what the first collector left behind; known players are skipped
               git clone -q --depth 1 --branch data "https://github.com/$GITHUB_REPOSITORY" old && python3 tools/import_old.py old eu eu.gz || true
             fi
-            code=0
+            code=0 began=$SECONDS
             python3 -u tools/crawl.py "$1" "$1.gz" --hours "$2" --inbox "names/$1.txt" --words "tools/words-$1.txt" --discover "$3" --keep "tools/state.sh put $1 $1.gz" || code=$?
             tools/state.sh put "$1" "$1.gz"
+            if [ $(( SECONDS - began )) -gt "$(awk "BEGIN { print int($2 * 3600 * 0.9) }")" ]; then more=1; fi
             return $code
           }
           plan=$(printf '%s' "${MSG:-}" | grep -o '\[players [^]]*\]' | head -1 | tr -d '[]' || true)
-          if [ -n "$plan" ]; then
+          if [ -n "$plan" ] && [ "$plan" != "players all" ]; then
             set -- $plan
             export RATE="${4:-}"
             read_region "$2" "${3:-5}" 40000
           else
-            read_region eu 2.7 15000
-            read_region us 2.7 15000
+            read_region eu 2.7 25000
+            read_region us 2.7 25000
           fi
-      - name: Keep the schedule alive
-        if: github.event_name == 'schedule'
-        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/players.yml/enable" || true
+          if [ $more = 0 ]; then echo "after=$(date -u -d 'tomorrow 00:10' +%s)" >> "$GITHUB_OUTPUT"; fi
+
+  next:
+    needs: read
+    if: always() && needs.read.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AFTER: ${{ needs.read.outputs.after }}
+      RESULT: ${{ needs.read.result }}
+    steps:
+      - name: Publish the lists of the day
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select(.tag_name != "state") | .published_at[0:10]' | grep -qx "$(date -u +%F)" ||
+            gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref main
+      - name: Start the next run
+        if: always()
+        run: |
+          open=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/players.yml/runs?per_page=50" --jq "[.workflow_runs[] | select(.status != \"completed\" and .id != $GITHUB_RUN_ID)] | length")
+          if [ "$open" != 0 ]; then echo "another run is waiting already"; exit 0; fi
+          if [ "$RESULT" != success ]; then sleep 600; fi       # Blizzard may have a bad moment
+          if [ -n "$AFTER" ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/players.yml/runs?event=schedule&per_page=1" --jq '.workflow_runs[0].created_at // "2000-01-01"')
+            if [ "$(date -d "$last" +%s)" -gt $(( $(date +%s) - 100000 )) ]; then echo "nothing left to read; the timetable works and starts the next run"; exit 0; fi
+          fi
+          gh workflow run players.yml -R "$GITHUB_REPOSITORY" --ref main -f after="${AFTER:-0}"
