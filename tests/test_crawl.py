@@ -28,6 +28,15 @@ class World:
         if "hall-of-fame" in path: return {"entries": [{"guild": {"name": n, "realm": {"name": "Realm"}}} for n in ("Band AAA", "Not There")]} if a[-1] == "horde" and a[-2] == "uldir" else None
         if namespace == "static":
             return {"achievements": [{"id": 1, "name": {"en_GB": "Band BBB", "de_DE": "Kein Haus", "xx_XX": "Band CCC"}}, {"id": 2, "name": {"en_GB": "Level 10"}}]} if "achievement" in path else None
+        if "/pvp-season" in path or "/pvp-region" in path:
+            link = lambda x: {"href": f"https://eu.api.blizzard.com/data/wow/pvp-season/{x}?namespace=x"}
+            if namespace != "dynamic-classic": return None
+            if path.endswith("pvp-season/index"): return {"_links": {"self": link("")}, "seasons": [{"key": link("7")}], "current_season": {"key": link("9"), "id": 9}}
+            if path.endswith("/9"): return {"leaderboards": link("9/pvp-leaderboard/index"), "rewards": link("9/pvp-reward/index")}
+            if path.endswith("leaderboard/index"): return {"leaderboards": [{"key": link("9/pvp-leaderboard/3v3"), "name": "3v3"}]}
+            assert path.endswith("/3v3"), path
+            return {"entries": [{"character": {"name": "Old", "realm": {"slug": "vanilla"}}, "rank": 1}]}
+        if namespace == "profile-classic": return {"guild": {"name": "Band DDD"}} if a[4:6] == ["vanilla", "old"] else None
         if path == "/data/wow/realm/index": return {"realms": [{"name": {"en_GB": "Realm"}}]}
         if namespace == "dynamic":       # the retail game: 3 realms, 2 boards each, 60 characters on a board
             if path.endswith("connected-realm/index"): return {"connected_realms": [{"href": f"https://eu.api.blizzard.com/data/wow/connected-realm/{i}?namespace=x"} for i in range(3)]}
@@ -97,6 +106,7 @@ c.run(time.time() + 60, max_calls=6000, max_discover=1500)
 print("guilds found from nothing:", len(guilds), "of", len(w2.guilds), dict(c.count))
 assert "guild-3" in guilds and len(guilds) >= 20 and c.count["new with battlegrounds"] > 300, "discovery does not work"
 assert c.count["noprobe"] > 0 and not any(g.startswith("nothing") for g in guilds)
+assert "band-ddd" in guilds and c.score["classic"] == [2, 1, 1], "guild names from the ladders of Classic"
 assert "band-aaa" in guilds and "band-bbb" in guilds and "band-ccc" not in c.source and "level-10" not in c.source, "names from the retail game"
 assert guilds["band-aaa"][GNAME] == "Band AAA" and c.score["hall"][1:] == [2, 1] and c.score["word"][1:] == [3, 2], c.score
 c.remember(); tried = c.count["guild names tried"]
