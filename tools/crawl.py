@@ -13,6 +13,7 @@ every two weeks when they stopped. Nothing is kept longer than 28 days without a
 import argparse, base64, collections, concurrent.futures as cf, json, os, random, re, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from bg import *
+from leave_out import mark, marks
 
 MIN_LEVEL = 10          # the API knows characters from level 10
 RATE = float(os.environ.get("RATE") or 9.6)      # requests a second; the API allows 36,000 an hour
@@ -76,8 +77,10 @@ def main_spec(j):
 
 
 class Crawl:
-    def __init__(self, api, players, guilds, meta, today):
+    def __init__(self, api, players, guilds, meta, today, region="eu", out=()):
         self.api, self.p, self.g, self.meta, self.today = api, players, guilds, meta, today
+        self.region, self.out = region, set(out)        # players who asked to be left out
+        for s in [s for s in players if self.left_out(s)]: del players[s]
         self.count = collections.Counter()
         self.yields = collections.defaultdict(lambda: [0, 0])     # guild: characters read, of them with battlegrounds
         for s, p in players.items(): self.note(p)
@@ -86,6 +89,8 @@ class Crawl:
         self.boards, self.people = None, []
         self.discover_calls = 0
         self.noted = set()          # everyone in the inbox
+
+    def left_out(self, s): return bool(self.out) and mark(self.region, s) in self.out
 
     def note(self, p):
         if p[GUILD] not in ("", "?") and p[CHECK] and p[LVL] >= 50:
@@ -190,6 +195,7 @@ class Crawl:
                 if lvl < MIN_LEVEL: continue
                 p = self.p.get(s)
                 if not p:
+                    if self.left_out(s): continue
                     p = self.p[s] = list(NEW)
                     self.count["names from guilds"] += 1
                 p[NAME], p[FAC], p[LVL], p[GUILD] = n, fac, lvl, key
@@ -345,6 +351,7 @@ class Crawl:
                 self.g.setdefault(guild_slug(name), [name, "", 0, 0, 0])
                 continue
             s = slug(name)
+            if self.left_out(s): continue
             self.noted.add(s)
             p = self.p.get(s)
             if kind == "b" and not (p and p[SEEN]):
@@ -404,7 +411,7 @@ if __name__ == "__main__":
     players, guilds, meta = load(a.state)
     print("start:", summary(players, guilds), flush=True)
     api = Api(a.region)
-    c = Crawl(api, players, guilds, meta, day())
+    c = Crawl(api, players, guilds, meta, day(), a.region, marks())
     c.expire()
     c.inbox(a.inbox)
     if a.words and os.path.exists(a.words):

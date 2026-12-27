@@ -54,9 +54,11 @@ want = {s for s, c in w.chars.items() if c["games"] and c["lvl"] >= 10}
 open_guilds = {w.chars[slug(n)]["guild"] for n in seen} | {"guild-7"}
 reach = {s for s in want if w.chars[s]["guild"] in open_guilds and w.chars[s]["guild"] or w.chars[s]["name"] in seen}
 used = []
+private = {slug(seen[5]), next(s for s in reach if w.chars[s]["name"] not in seen)}      # these ask to be left out on day 4
+out = {crawl.mark("eu", s) for s in private}
 for d in range(1, 46):
     players, guilds, meta = bg.load(path)
-    c = crawl.Crawl(w, players, guilds, meta, d); c.expire(); c.inbox(box)
+    c = crawl.Crawl(w, players, guilds, meta, d, "eu", out if d > 3 else ()); c.expire(); c.inbox(box)
     before = w.calls
     c.run(time.time() + 60, max_calls=before + 2500)
     used.append(w.calls - before)
@@ -66,6 +68,8 @@ for d in range(1, 46):
     w.step()
 players, guilds, meta = bg.load(path)
 got = {s for s, p in players.items() if p[BGS] > 0 and p[CHECK]}
+assert not private & set(players), "a player who asked to be left out is still there"
+reach -= private
 print("reachable", len(reach), "found", len(got & reach), "calls a day", used[:6], "...", used[-6:])
 assert len(got & reach) >= 0.99 * len(reach), "players missing"
 assert gone not in got, "a deleted character is still listed"
