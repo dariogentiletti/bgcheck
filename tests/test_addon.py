@@ -142,6 +142,12 @@ ev(nil, "PLAYER_ENTERING_WORLD")
 for _, fn in ipairs(timers) do fn() end; timers = {}
 local function run() local t = timers; timers = {}; for _, fn in ipairs(t) do fn() end end
 BGCheckDB.met["P-4"] = { 0, 0, 5, 0 }    -- stored by player id by an older version
+function teamTab()    -- reads the addon's own table through its functions
+  local function find(fn, want, seen, d) if type(fn) ~= "function" or seen[fn] or d > 9 then return end; seen[fn] = true
+    local i = 1; while true do local n, v = debug.getupvalue(fn, i); if not n then break end; if n == want and type(v) == "table" and v.Refresh then return v end
+      local r = find(v, want, seen, d + 1); if r then return r end; i = i + 1 end end
+  local T = find(SlashCmdList.BGCHECK, "Team", {}, 0); return T and T.tab
+end
 -- battleground 1: a win
 curMap = "Warsong Gulch"
 ev(nil, "PLAYER_ENTERING_WORLD"); run()
@@ -170,6 +176,14 @@ for _ = 1, 30 do run() end
 local shared = table.concat(sentMessages, "\n")
 assert(shared:find("INSTANCE_CHAT b:", 1, true) and shared:find("GUILD b:", 1, true) and shared:find("Enemy Two", 1, true), "names not passed on: " .. shared)
 assert(#BGCheckDB.matches == 2 and BGCheckDB.matches[2].marks == 3, "matches")
+do    -- the team window: your team first, enemies as soon as the game shows them
+  local all = board; board = { all[1], all[2] }
+  curMap = "Arathi Basin"; ev(nil, "PLAYER_ENTERING_WORLD"); run(); ev(nil, "UPDATE_BATTLEFIELD_SCORE"); run()
+  local T = BGCheckTeamFrame; assert(T and T._shown, "team window did not open")
+  assert(teamTab() == "mine", "should start on your team, is " .. tostring(teamTab()))
+  board = all; ev(nil, "UPDATE_BATTLEFIELD_SCORE"); run(); assert(teamTab() == "enemy", "should show the enemies when they appear")
+  curMap = nil; ev(nil, "PLAYER_ENTERING_WORLD"); run()
+end
 hasTarget = true
 assert(next(menus)==nil, "menu still touched")
 ev(nil,"PLAYER_TARGET_CHANGED")

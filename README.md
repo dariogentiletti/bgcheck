@@ -25,13 +25,18 @@ Two short lines on every player: verdict, style and win rate on the current map.
 - `/bgc recap` last battleground
 - `/bgc tip` tooltip on or off
 - `/bgc minimap` minimap button on or off
+- `/bgc share` helping to find new players on or off
 
 ## Good to know
 - Works on both factions. Spec, exact rank and gear need an inspect, so they are for your own faction only.
-- Friendly players load when they are near you. Enemies, whom the game hides from addons during a match, come from a list of public statistics (EU for now), refreshed every week.
-- Someone missing from the list is new, has fewer than 5 battlegrounds, or has not been found yet.
+- The numbers of both teams come from lists of public statistics that ship with the addon and are refreshed every day. Your own side is also read live when it is near you; the newer reading counts.
+- "No data" means someone is new or has not been found yet.
 - The game stores lifetime totals only, so old games count as much as new ones.
-- Arathi Basin and Darkspear Islands objective references are estimates.
 - "% of best gear" for your own character needs Forever Leveling BiS (optional).
 
-Player statistics: Blizzard Entertainment, World of Warcraft API. Reference medians were calculated from data published by pvpforeverwow.com. BG Check is a fan project, not affiliated with it or with Blizzard Entertainment.
+## Data and privacy
+- Player statistics: Blizzard Entertainment, World of Warcraft API. Lists older than 30 days are not shown.
+- To find players who are missing from the lists, the addon notes the names of players and guilds you meet and passes them on to BG Check users in your group and guild. Names only, nothing about you. `/bgc share` turns it off.
+- To have your character left out, open an issue on GitHub (dariogentiletti/bgcheck) or ask in the comments.
+
+BG Check is a fan project, not affiliated with or endorsed by Blizzard Entertainment.

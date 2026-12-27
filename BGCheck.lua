@@ -3000,7 +3000,7 @@ local function BuildTeam()
 		b:SetPoint("BOTTOMLEFT", x, 16)
 		b:SetText(text)
 		b:SetScript("OnClick", function()
-			Team.tab, Team.offset = key, 0
+			Team.tab, Team.offset, Team.picked = key, 0, true
 			if PlaySound and SOUNDKIT then PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB) end
 			Team.Refresh()
 		end)
@@ -3033,6 +3033,13 @@ end
 function Team.Refresh()
 	if not (Team.frame and Team.frame:IsShown()) then return end
 	UpdateRoster()
+	if not Team.picked and Team.roster then    -- your team until the game shows the enemies
+		local tab = "mine"
+		for _, r in ipairs(Team.roster) do
+			if r.faction ~= Team.side then tab = "enemy" break end
+		end
+		if tab ~= Team.tab then Team.tab, Team.offset = tab, 0 end
+	end
 	local enemy = Team.tab == "enemy"
 	local list = TeamList(enemy and "enemy" or "mine")
 
@@ -3159,7 +3166,7 @@ end
 
 local function EnterBattleground()
 	bg = { map = CurrentMapKey(), mapName = Plain((GetInstanceInfo())) or "Battleground", enteredAt = GetTime(), marks = 0 }
-	Team.roster, Team.offset = nil, 0
+	Team.roster, Team.offset, Team.picked = nil, 0, false
 	print("|cffffd100BG Check:|r type /bgc team to show the team overview.")
 	if db.teamAuto ~= false then Team.Open() end
 	AskScores()
