@@ -214,6 +214,14 @@ local function lists(age) return { us = { v = 2, date = "x", time = time(), data
   en = "\nEnemy One|(`!(#I?aSnta?5+?5a?mja5'%S:aSjI`I$#+&IcjI(\"#!!?5{<t`?\nEnemy Two|*`!!#I?5nt`5!!!!!!!!!p!\n",
   ["\195\134"] = "\nÆnemy Big|!`!/!{&`uS~\"D`~+$H~x++_`!!!!&\"!z~~-x'{!!}~~~!!!\n" } } } end
 BGCheckPublicStats = lists(31); SlashCmdList.BGCHECK("enemy one"); assert(not (BGCheckDB.players["Enemy-One"] or {}).s, "lists older than 30 days were used")
+do      -- a word at login when the lists get old
+  local said, real, wait = {}, print, C_Timer.After
+  print = function(...) said[#said + 1] = tostring((...)) end
+  C_Timer.After = function(t, fn) if t == 15 then fn() end end
+  for _, age in ipairs({ 31, 9, 3 }) do BGCheckPublicStats = lists(age); ev(nil, "PLAYER_LOGIN") end
+  print, C_Timer.After = real, wait
+  assert(#said == 2 and said[1]:find("too old to use") and said[2]:find("9 days old"), "age of the lists: " .. table.concat(said, "/"))
+end
 BGCheckPublicStats = lists(1)
 SlashCmdList.BGCHECK("ænemy big")
 SlashCmdList.BGCHECK("enemy one")

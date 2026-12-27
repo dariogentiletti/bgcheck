@@ -1027,10 +1027,10 @@ do
 		return cache[name] or nil
 	end
 
-	-- The day of the lists and whether they are too old to be used.
+	-- The day of the lists, whether they are too old to be used, and their age in days.
 	function PublicInfo()
 		local list, old = List()
-		return list and list.date, old
+		return list and list.date, old, list and math.floor((time() - list.time) / 86400)
 	end
 
 	-- Lifetime totals only go up, so of two readings of a player the one with
@@ -3478,7 +3478,12 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 		BuildMinimapButton()
 		HookUnitMenu()
 		db.tx, db.ty = nil, nil
-		PublicInfo()    -- loads the lists behind the loading screen, not in the middle of a fight
+		local _, old, days = PublicInfo()    -- loads the lists behind the loading screen, not in the middle of a fight
+		if old or (days or 0) >= 7 then
+			C_Timer.After(15, function()
+				print(("|cffffd100BG Check:|r the player lists are %s. Update the addon for current numbers."):format(old and "too old to use" or days .. " days old"))
+			end)
+		end
 		C_Timer.After(12, PruneNames)
 		C_Timer.After(60, function() if IsInGuild and IsInGuild() then ShareNames("GUILD") end end)
 	elseif event == "PLAYER_ENTERING_WORLD" then

@@ -8,8 +8,8 @@ Where players come from
   3. guild names that are likely to exist: about half of the guild names of the retail game are also in Forever,
      and so are many names from the game and common words. Blizzard has no list of guilds, but answers when a name
      is right. Each source is used as much as it brings; every name is tried once.
-How often a player is read again depends on how much they play: every day when their numbers move a lot,
-every two weeks when they stopped. Nothing is kept longer than 28 days without a fresh reading.
+Every player with battlegrounds is read again within 3 days, those whose numbers move a lot every day; this comes
+before looking for new players. Nothing is kept longer than 28 days without a fresh reading.
 """
 import argparse, array, base64, collections, concurrent.futures as cf, json, os, random, re, subprocess, sys, threading, time, zlib
 import urllib.error, urllib.parse, urllib.request
@@ -19,6 +19,7 @@ from leave_out import mark, marks
 MIN_LEVEL = 10          # the API knows characters from level 10
 RATE = float(os.environ.get("RATE") or 9.6)      # requests a second; the API allows 36,000 an hour
 KEEP = 28               # days
+MAX_DAYS = 3            # the longest a player with battlegrounds waits for the next reading
 ROSTER_DAYS = 7
 DETAIL_DAYS = 12        # rank and spec
 IDLE_DAYS = 24          # characters without battlegrounds
@@ -211,12 +212,11 @@ class Crawl:
                 h = self.hits[self.group(p)]
                 h[0] += 1; h[1] += bgs > 0; h[2] += bgs >= 5
                 self.count["new with battlegrounds" if bgs else "new without"] += 1
-                p[EVERY] = 3 if bgs else IDLE_DAYS
+                p[EVERY] = MAX_DAYS if bgs else IDLE_DAYS
             elif bgs == 0: p[EVERY] = IDLE_DAYS
             else:
                 grew = (bgs - old) / max(old, 5)
-                p[EVERY] = max(1, p[EVERY] // 2) if grew > 0.10 else p[EVERY] if grew > 0.03 else min(7, p[EVERY] + 1) if grew > 0 else min(14, p[EVERY] * 2)
-                if old == 0: p[EVERY] = 2
+                p[EVERY] = 1 if grew > 0.10 or old == 0 else min(MAX_DAYS, p[EVERY] + (0 if grew > 0.03 else 1))
             p[BGS], p[CHECK] = bgs, self.today
             p[NUMS] = ",".join(str(n or "") for n in x) if bgs else ""
             if first: self.note(p)
@@ -299,7 +299,7 @@ class Crawl:
                     hope = (0.28 + 0.4 * (y[1] + 1) / (y[0] + 3)) * LEVELS.get(p[LVL] // 10, 0.35)      # as measured on 95,000 first readings
                 q["unread" if p[SEEN] or hope >= 0.2 else "later"].append((-(p[SEEN] or 0), -hope, s))
                 continue
-            due = p[CHECK] + p[EVERY] - t
+            due = p[CHECK] + (min(p[EVERY], MAX_DAYS) if p[BGS] > 0 else p[EVERY]) - t
             if p[BGS] > 0:
                 if due <= 0: q["refresh"].append((due, -p[BGS], s))
                 if p[BGS] >= 5 and p[FULL] + DETAIL_DAYS <= t:      # the spec matters most for those who may be healers
@@ -314,7 +314,7 @@ class Crawl:
     READ = dict(profile="read_profile", unread="read_stats", later="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail", extra="read_detail",
                 newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", retail="read_retail", list="read_list")
     # Share of each kind while there is work of that kind; what is not used goes to the others.
-    SHARE = dict(profile=14, newguild=8, refresh=12, unread=24, detail=4, extra=2, roster=2, later=6, idle=1, discover=12)
+    SHARE = dict(refresh=60, profile=14, newguild=8, unread=24, detail=4, extra=2, roster=2, later=6, idle=1, discover=12)
 
     def discover(self, n):
         """The next n steps towards unknown guilds."""
@@ -475,12 +475,14 @@ def coverage(players, noted):
 def report(region, players, guilds, noted, luck=""):
     """A few totals for the page of the working data."""
     s = summary(players, guilds)
-    games = collections.Counter()
+    games, t = collections.Counter(), day()
     for p in players.values():
         v = numbers(p) if p[BGS] > 0 else None
         if v: games[p[FAC]] += max(v[ALL], sum(v[i] for i in PLAYED))
+        if p[BGS] > 0: games["fresh"] += p[CHECK] + MAX_DAYS >= t
     with open(f"report-{region}.txt", "w") as f:
         f.write(f"{region}: {s.get('with battlegrounds', 0):,} players with battlegrounds (Horde {s.get('Horde', 0):,}, Alliance {s.get('Alliance', 0):,}), "
+                f"{100 * games['fresh'] // max(1, s.get('with battlegrounds', 0))}% read in the last {MAX_DAYS} days, "
                 f"{s.get('names', 0):,} names of which {s.get('unread', 0):,} not read yet, {s.get('guilds', 0):,} guilds; games Horde {games['H']:,}, Alliance {games['A']:,}; "
                 f"{coverage(players, noted)}; {luck}; "
                 f"{time.strftime('%Y-%m-%d %H:%M', time.gmtime())} UTC\n")

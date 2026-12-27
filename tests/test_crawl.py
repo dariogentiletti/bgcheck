@@ -84,7 +84,10 @@ slow = [players[s][EVERY] for s in got if w.chars.get(s) and w.chars[s]["pace"] 
 err = sorted((w.chars[s]["games"] - w.chars[s]["pace"] - players[s][BGS]) / max(1, w.chars[s]["games"]) for s in got if s in w.chars)
 print("days since read, busy players:", sum(fast) / len(fast), " idle interval:", sum(slow) / len(slow), " typical error %.3f, worst 5%% %.3f" % (err[len(err) // 2], err[int(.95 * len(err))]))
 assert err[int(.95 * len(err))] < 0.15, "numbers too old"
-assert sum(slow) / len(slow) > 10 and sum(used[-10:]) / 10 < 1500, "reads idle players too often"
+late = max(45 - players[s][CHECK] for s in got if s in w.chars)
+print("longest since a reading:", late, "days")
+assert late <= crawl.MAX_DAYS, "someone waited longer than promised"
+assert sum(slow) / len(slow) == crawl.MAX_DAYS and sum(used[-10:]) / 10 < 1500, "reads idle players too often"
 p = players[slug(seen[0])]; assert p[CLS] and p[SPEC] and p[RANK] == 5 and p[SEEN], p
 
 # finding guilds without any player to start from: words, then retail guild names
