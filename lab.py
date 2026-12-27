@@ -1,13 +1,6 @@
 import json, concurrent.futures as cf, time
 from api import get, codes
 t0 = time.time()
-# endpoints that might list players or guilds
-for ns, p in (("dynamic", "/data/wow/ruleset/index"), ("dynamic", "/data/wow/ruleset/1"), ("dynamic", "/data/wow/leaderboard/index"),
-              ("dynamic", "/data/wow/pvp-region/index"), ("dynamic", "/data/wow/pvp-season/index"), ("dynamic", "/data/wow/pvp-rank/index"),
-              ("dynamic", "/data/wow/honor/leaderboard"), ("dynamic", "/data/wow/battleground/index"), ("static", "/data/wow/battleground/index"),
-              ("profile", "/data/wow/search/guild"), ("profile", "/data/wow/search/character"), ("dynamic", "/data/wow/search/guild"),
-              ("profile", "/data/wow/guild/index"), ("profile", "/data/wow/guild/scripted"), ("profile", "/data/wow/guild/scripted/activity")):
-    j = get(p, ns=ns); print(ns, p, json.dumps(j, ensure_ascii=False)[:600] if j else None, flush=True)
 names = [l.strip() for l in open("names.txt", encoding="utf-8") if l.strip()]
 def prof(n):
     s = n.replace(" ", "-").lower(); p = get("/profile/wow/character/" + s)

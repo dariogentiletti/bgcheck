@@ -14,8 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -u lab.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: out
-          path: out.json
-          retention-days: 1
+      - env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir o && cp out.json o/ && cd o && git init -q -b lab-out && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm out
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" lab-out
