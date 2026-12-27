@@ -2393,6 +2393,7 @@ local function ScoreRows()
 			if type(info) == "table" then
 				r = {
 					name = Plain(info.name), guid = Plain(info.guid), faction = Plain(info.faction), class = Plain(info.classToken),
+					rank = ValidRank(info.honorLevel),    -- in Forever this is the PvP rank, and it is never hidden
 					kb = Plain(info.killingBlows), hk = Plain(info.honorableKills), deaths = Plain(info.deaths),
 					honor = Plain(info.honorGained), damage = Plain(info.damageDone), healing = Plain(info.healingDone),
 					stats = {},
@@ -2773,6 +2774,7 @@ do
 local TEAM_ROWS = 15
 local TEAM_NAME_W = 132
 local TEAM_COLS = {
+	{ k = "rank",    t = "Rank",    w = 40, left = true },
 	{ k = "verdict", t = "Verdict", w = 64, left = true },
 	{ k = "g",       t = "Games",   w = 40 },
 	{ k = "pct",     t = "Win %",   w = 44 },
@@ -2785,6 +2787,7 @@ local TEAM_COLS = {
 	{ k = "metPct",  t = "",        w = 58 },
 }
 local TEAM_HELP = {
+	rank = HELP.rank,
 	verdict = { "Verdict against their class" },
 	g = { "Games on this map" },
 	pct = HELP.pct, kb = HELP.kb, hk = HELP.hk, kd = HELP.kd, obj = HELP.obj, role = HELP.role,
@@ -2807,6 +2810,8 @@ local function TeamList(side)
 			local e = { name = r.name, class = r.class or (rec and rec.class), key = key, rec = rec,
 				met = MetWith(key, r.guid or (rec and rec.guid)), order = -1, kbg = -1 }
 			if rec and InBattleground() then rec.hostile = not isMine end    -- the roster knows the side
+			if rec and r.rank then SetRank(rec, r.rank) end
+			e.rank = r.rank or (rec and (rec.rankNum or rec.publicRank))
 			if rec and rec.s then
 				e.st = rec.s[mapKey] or rec.s.all
 				e.m = Metrics(e.st)
@@ -2824,6 +2829,7 @@ local function TeamList(side)
 	table.sort(list, function(a, b)
 		if a.order ~= b.order then return a.order > b.order end
 		if a.kbg ~= b.kbg then return a.kbg > b.kbg end
+		if (a.rank or 0) ~= (b.rank or 0) then return (a.rank or 0) > (b.rank or 0) end
 		return a.name < b.name
 	end)
 	return list
@@ -2846,6 +2852,8 @@ local function TeamFill(row, e, enemy)
 	local cc = e.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[e.class]
 	if cc then row.name:SetTextColor(cc.r, cc.g, cc.b) else row.name:SetTextColor(1, 1, 1) end
 
+	local ranked = e.rank and e.rank > 0
+	TeamCell(row, "rank", ranked and RankShort(e.rank) or "-", ranked and WHITE or GRAY)
 	local mapKey = Team.map or "all"
 	local m, I = e.m, e.I
 	if not m then
@@ -3079,7 +3087,7 @@ function Team.Refresh()
 	local me = myKey and db.players[myKey]
 	if me and me.s then
 		local mapKey = Team.map or "all"
-		local e = { name = me.name or "You", class = me.class, key = myKey, rec = me, you = true }
+		local e = { name = me.name or "You", class = me.class, key = myKey, rec = me, you = true, rank = me.rankNum }
 		e.st = me.s[mapKey] or me.s.all
 		e.m, e.I = Metrics(e.st), Insights(me)
 		e.role = ""

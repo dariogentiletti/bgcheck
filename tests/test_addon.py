@@ -121,6 +121,7 @@ local function sb(name, guid, faction, class, kb, hk, d, honor, dmg, heal, caps,
     honorGained = honor, damageDone = dmg, healingDone = heal, stats = { { name = "Flag Captures", pvpStatValue = caps }, { name = "Flag Returns", pvpStatValue = rets } } } end
 board = { sb("Er Gnomo", "P-1", 1, "PRIEST", 7, 30, 4, 900, 52000, 3000, 0, 1), sb("Foe Bar", "P-2", 1, "WARRIOR", 12, 40, 3, 1100, 90000, 0, 2, 0),
   sb("Enemy One", "P-3", 0, "ROGUE", 5, 20, 6, 500, 40000, 0, 0, 0), sb("Enemy Two", "P-4", 0, "MAGE", 9, 25, 2, 700, 70000, 0, 0, 0) }
+board[3].honorLevel, board[4].honorLevel = 11, 0
 Minimap = CreateFrame("Frame", "MinimapStub"); TargetFrame = CreateFrame("Frame","TF"); frames = {}
 function GetBattlefieldInstanceRunTime() return 0 end
 function GetInventoryItemLink(u, slot) if slot <= 6 then return "item:" .. slot end end
@@ -146,7 +147,7 @@ function teamTab()    -- reads the addon's own table through its functions
   local function find(fn, want, seen, d) if type(fn) ~= "function" or seen[fn] or d > 9 then return end; seen[fn] = true
     local i = 1; while true do local n, v = debug.getupvalue(fn, i); if not n then break end; if n == want and type(v) == "table" and v.Refresh then return v end
       local r = find(v, want, seen, d + 1); if r then return r end; i = i + 1 end end
-  local T = find(SlashCmdList.BGCHECK, "Team", {}, 0); return T and T.tab
+  local T = find(SlashCmdList.BGCHECK, "Team", {}, 0); return T and T.tab, T
 end
 -- battleground 1: a win
 curMap = "Warsong Gulch"
@@ -186,6 +187,9 @@ do    -- the team window: your team first, enemies as soon as the game shows the
   local T = BGCheckTeamFrame; assert(T and T._shown, "team window did not open")
   assert(teamTab() == "mine", "should start on your team, is " .. tostring(teamTab()))
   board = all; ev(nil, "UPDATE_BATTLEFIELD_SCORE"); run(); assert(teamTab() == "enemy", "should show the enemies when they appear")
+  local _, team = teamTab(); local rank, verdict = {}, {}
+  for _, row in ipairs(team.rows) do if row.entry then rank[row.entry.name], verdict[row.entry.name] = row.cells.rank._text, row.cells.verdict._text end end
+  assert(rank["Enemy One"] == "|TInterface\\PvPRankBadges\\PvPRank11:12:12|t 11" and rank["Enemy Two"] == "-" and verdict["Enemy One"] == "No data", "rank of enemies: " .. tostring(rank["Enemy One"]))
   curMap = nil; ev(nil, "PLAYER_ENTERING_WORLD"); run()
 end
 hasTarget = true

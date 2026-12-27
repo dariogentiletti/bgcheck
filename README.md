@@ -12,7 +12,7 @@ Inspect a player, mouse over them, or right-click and choose BG Check. The addon
 - **Compare:** your own numbers next to theirs
 
 ## In battlegrounds
-- **Team overview:** both teams in one table, with your record with and against each player
+- **Team overview:** both teams in one table, with everyone's PvP rank and your record with and against each player
 - **Recap:** your result against your own average, role, marks and win streak
 
 ## Tooltip

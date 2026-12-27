@@ -2,6 +2,7 @@
 - Many more players: the lists now cover far more of the people you meet, on every EU ruleset, and are refreshed every day
 - Always the newest numbers: what the game shows or what the lists have, whichever is more recent
 - "With you" and "Vs you" now work during the match
+- Team overview: everyone's current PvP rank, enemies included, even for players without data
 - New medians from Blizzard's data; healers are compared with healers, and objectives in Arathi Basin and Darkspear Islands with real numbers
 - Players missing from the lists are found faster: BG Check notes their names (nothing else). `/bgc share` turns it off
 - The recap counts only your own Marks of Honor
