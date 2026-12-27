@@ -1,0 +1,56 @@
+# Reads players from the Blizzard API and keeps them in an encrypted working file (release "state").
+# A run ends by itself when everyone is up to date, so quiet days cost little.
+#  - four times a day
+#  - by hand: a commit on main whose message has [players eu 5] (region and hours) or [players eu 0.3 2] (and requests a second)
+name: Players
+
+on:
+  schedule:
+    - cron: "10 1,7,13,19 * * *"
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: players
+
+jobs:
+  read:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[players ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      STATE_KEY: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      GH_TOKEN: ${{ github.token }}
+      MSG: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read
+        run: |
+          read_region() {      # region, hours, steps for finding guilds
+            tools/state.sh get "$1" "$1.gz"
+            if [ "$1" = eu ]; then      # what the first collector left behind; known players are skipped
+              git clone -q --depth 1 --branch data "https://github.com/$GITHUB_REPOSITORY" old && python3 tools/import_old.py old eu eu.gz || true
+            fi
+            code=0
+            python3 -u tools/crawl.py "$1" "$1.gz" --hours "$2" --inbox "names/$1.txt" --words "tools/words-$1.txt" --discover "$3" || code=$?
+            tools/state.sh put "$1" "$1.gz"
+            return $code
+          }
+          plan=$(printf '%s' "${MSG:-}" | grep -o '\[players [^]]*\]' | head -1 | tr -d '[]' || true)
+          if [ -n "$plan" ]; then
+            set -- $plan
+            export RATE="${4:-}"
+            read_region "$2" "${3:-5}" 40000
+          else
+            read_region eu 2.7 15000
+            read_region us 2.7 15000
+          fi
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/players.yml/enable" || true

@@ -1,0 +1,385 @@
+"""Keeps the working file of players up to date from the Blizzard API.
+
+usage: crawl.py REGION STATE [--hours H] [--calls N] [--inbox FILE]
+
+Where players come from
+  1. the inbox: names (and guild names) that BG Check users saw in the game;
+  2. the rosters of every guild those players are in, read again every week;
+  3. guild names that are likely to exist: about half of the guild names of the retail game are also in Forever,
+     and so are many common words. Blizzard has no list of guilds, but answers when a name is right.
+How often a player is read again depends on how much they play: every day when their numbers move a lot,
+every two weeks when they stopped. Nothing is kept longer than 28 days without a fresh reading.
+"""
+import argparse, base64, collections, concurrent.futures as cf, json, os, random, re, sys, threading, time
+import urllib.error, urllib.parse, urllib.request
+from bg import *
+
+MIN_LEVEL = 10          # the API knows characters from level 10
+RATE = float(os.environ.get("RATE") or 9.6)      # requests a second; the API allows 36,000 an hour
+KEEP = 28               # days
+ROSTER_DAYS = 7
+DETAIL_DAYS = 12        # rank and spec
+IDLE_DAYS = 24          # characters without battlegrounds
+HEALER_CLASSES = {c for c, _ in HEALERS}
+
+
+class Api:
+    def __init__(self, region):
+        self.region, self.lock, self.next_at, self.rate = region, threading.Lock(), 0.0, RATE
+        self.codes, self.calls = collections.Counter(), 0
+        cid, sec = os.environ["BLIZZARD_CLIENT_ID"].strip(), os.environ["BLIZZARD_CLIENT_SECRET"].strip()
+        r = urllib.request.Request("https://oauth.battle.net/token", b"grant_type=client_credentials",
+            {"Authorization": "Basic " + base64.b64encode(f"{cid}:{sec}".encode()).decode()})
+        self.token = json.load(urllib.request.urlopen(r, timeout=30))["access_token"]
+
+    def get(self, path, namespace="profile-forever"):
+        """The answer, or None when Blizzard does not know it. Raises IOError when there is no answer."""
+        url = f"https://{self.region}.api.blizzard.com{urllib.parse.quote(path)}?namespace={namespace}-{self.region}&locale=en_US"
+        for attempt in range(4):
+            with self.lock:
+                now = time.time()
+                at = max(now, self.next_at)
+                self.next_at = at + 1 / self.rate
+                self.calls += 1
+            if at > now: time.sleep(at - now)
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + self.token}), timeout=25) as f:
+                    self.codes[200] += 1
+                    return json.load(f)
+            except urllib.error.HTTPError as e:
+                self.codes[e.code] += 1
+                if e.code in (400, 403, 404): return None
+                if e.code == 429:
+                    with self.lock:     # everyone waits, then goes on a little slower
+                        self.next_at = max(self.next_at, time.time() + 30)
+                        self.rate = max(5.0, self.rate * 0.95)
+                else: time.sleep(2 + attempt * 3)
+            except Exception as e:
+                self.codes[type(e).__name__] += 1
+                time.sleep(1 + attempt * 3)
+        raise IOError("no answer")
+
+
+def statistics(node, out):
+    for s in node.get("statistics", []): out[s["id"]] = int(s.get("quantity") or 0)
+    for k in ("categories", "sub_categories"):
+        for x in node.get(k, []): statistics(x, out)
+    return out
+
+def main_spec(j):
+    best, points = "", 0
+    for group in (j or {}).get("specialization_groups", []) or [j or {}]:
+        if group.get("is_active") is False: continue
+        for s in group.get("specializations", []):
+            if (s.get("spent_points") or 0) > points: best, points = s.get("specialization_name") or "", s["spent_points"]
+    return best
+
+
+class Crawl:
+    def __init__(self, api, players, guilds, meta, today):
+        self.api, self.p, self.g, self.meta, self.today = api, players, guilds, meta, today
+        self.count = collections.Counter()
+        self.yields = collections.defaultdict(lambda: [0, 0])     # guild: characters read, of them with battlegrounds
+        for s, p in players.items(): self.note(p)
+        # guild names to try, and where more of them come from
+        self.words, self.names, self.tried = iter(()), collections.deque(), set()
+        self.boards, self.people = None, []
+        self.discover_calls = 0
+
+    def note(self, p):
+        if p[GUILD] not in ("", "?") and p[CHECK] and p[LVL] >= 50:
+            y = self.yields[p[GUILD]]
+            y[0] += 1
+            y[1] += p[BGS] >= 5
+
+    # -- reading (runs in the pool, returns a change to apply)
+
+    def read_stats(self, s):
+        j = self.api.get(f"/profile/wow/character/{s}/achievements/statistics")
+        if not j: return "gone", s, None
+        v = statistics(j, {})
+        return "stats", s, [v.get(i, 0) for i in IDS]
+
+    def read_profile(self, s):
+        j = self.api.get(f"/profile/wow/character/{s}")
+        if not j: return "gone", s, None
+        g = j.get("guild") or {}
+        return "profile", s, dict(name=" ".join(x for x in (j.get("name"), j.get("surname")) if x), cls=CLASSES.get(j["character_class"]["id"], ""),
+            fac=j["faction"]["type"][0], lvl=j.get("level") or 0, guild=g.get("slug") or (guild_slug(g["name"]) if g.get("name") else ""), gname=g.get("name", ""))
+
+    def read_detail(self, s):
+        pvp = self.api.get(f"/profile/wow/character/{s}/pvp-summary") or {}
+        return "detail", s, (pvp.get("pvp_rank") or 0, pvp.get("honorable_kills") or 0, main_spec(self.api.get(f"/profile/wow/character/{s}/specializations")))
+
+    def read_roster(self, g):
+        j = self.api.get(f"/data/wow/guild/{g}/roster")
+        if not j: return "noguild", g, None
+        out = []
+        for m in j.get("members", []):
+            c = m.get("character", {})
+            n = " ".join(x for x in (c.get("name"), c.get("surname")) if x)
+            if n: out.append((c.get("slug") or slug(n), n, c.get("level") or 0, CLASSES.get((c.get("playable_class") or {}).get("id"), "")))
+        return "roster", g, (j["guild"].get("name", ""), j["guild"]["faction"]["type"][0], out)
+
+    # Guild names of the retail game: Mythic+ boards list characters, characters have a guild.
+
+    def read_boards(self, _):
+        """One board per dungeon and realm, as paths."""
+        out = []
+        for x in (self.api.get("/data/wow/connected-realm/index", "dynamic") or {}).get("connected_realms", []):
+            cr = x["href"].split("/connected-realm/")[1].split("?")[0]
+            for b in (self.api.get(f"/data/wow/connected-realm/{cr}/mythic-leaderboard/index", "dynamic") or {}).get("current_leaderboards", []):
+                out.append(b["key"]["href"].split("?")[0].split("blizzard.com")[1])
+        return "boards", None, out
+
+    def read_board(self, path):
+        j = self.api.get(path, "dynamic") or {}
+        return "board", path, {(m["profile"]["realm"]["slug"], m["profile"]["name"].lower()) for g in j.get("leading_groups", []) for m in g.get("members", [])
+                               if m.get("profile", {}).get("name") and m["profile"].get("realm")}
+
+    def read_retail(self, who):
+        j = self.api.get(f"/profile/wow/character/{who[0]}/{who[1]}", "profile")
+        return "retail", who, ((j or {}).get("guild") or {}).get("name")
+
+    def read_probe(self, g):
+        kind, key, x = self.read_roster(g)
+        return ("noprobe", key, None) if kind == "noguild" else (kind, key, x)
+
+    # -- applying
+
+    def apply(self, kind, key, x):
+        self.count[kind] += 1
+        if kind == "stats":
+            p = self.p.get(key)
+            if not p: return
+            bgs = max(x[ALL], sum(x[i] for i in PLAYED))
+            old, first = p[BGS], not p[CHECK] or p[BGS] < 0
+            if first:
+                self.count["new with battlegrounds" if bgs else "new without"] += 1
+                p[EVERY] = 3 if bgs else IDLE_DAYS
+            elif bgs == 0: p[EVERY] = IDLE_DAYS
+            else:
+                grew = (bgs - old) / max(old, 5)
+                p[EVERY] = max(1, p[EVERY] // 2) if grew > 0.10 else p[EVERY] if grew > 0.03 else min(7, p[EVERY] + 1) if grew > 0 else min(14, p[EVERY] * 2)
+                if old == 0: p[EVERY] = 2
+            p[BGS], p[CHECK] = bgs, self.today
+            p[NUMS] = ",".join(str(n or "") for n in x) if bgs else ""
+            if first: self.note(p)
+        elif kind == "profile":
+            p = self.p.get(key)
+            if not p: return
+            if x["name"]: p[NAME] = x["name"]
+            p[CLS], p[FAC], p[LVL], p[GUILD] = x["cls"] or p[CLS], x["fac"], x["lvl"], x["guild"]
+            if x["guild"] and x["guild"] not in self.g: self.g[x["guild"]] = [x["gname"], x["fac"], 0, 0, 0]
+        elif kind == "detail":
+            p = self.p.get(key)
+            if not p: return
+            rank, hk, spec = x
+            p[RANK], p[SPEC], p[FULL] = rank, spec_name(p[CLS], spec), self.today
+            v = numbers(p)
+            if v and not v[ALL + 4] and hk:      # a few characters come without their honorable kills
+                v[ALL + 4] = hk
+                p[NUMS] = ",".join(str(n or "") for n in v)
+        elif kind == "roster":
+            name, fac, members = x
+            g = self.g.setdefault(key, [name, fac, 0, 0, 0])
+            g[GNAME], g[GFAC], g[GDAY], g[GTRY] = name, fac, self.today, 0
+            g[G50] = sum(m[2] >= 50 for m in members)
+            for s, n, lvl, cls in members:
+                if lvl < MIN_LEVEL: continue
+                p = self.p.get(s)
+                if not p:
+                    p = self.p[s] = list(NEW)
+                    self.count["names from guilds"] += 1
+                p[NAME], p[FAC], p[LVL], p[GUILD] = n, fac, lvl, key
+                if cls: p[CLS] = cls
+        elif kind == "noguild":
+            g = self.g.get(key)
+            if g:
+                g[GDAY], g[GTRY] = self.today, g[GTRY] + 1
+                if g[GTRY] >= 3: del self.g[key]
+        elif kind == "boards":
+            self.boards = x
+            random.shuffle(self.boards)
+        elif kind == "board":
+            new = sorted(x)
+            random.shuffle(new)
+            self.people += new[:400]
+            random.shuffle(self.people)
+        elif kind == "retail":
+            if x: self.names.append(guild_slug(x))
+        elif kind == "gone":
+            p = self.p.get(key)
+            if p:
+                # Deleted, renamed, hidden by its player, or not logged out yet: asked again ever more rarely.
+                p[EVERY] = min(60, p[EVERY] * 2) if p[BGS] == -2 else 7
+                p[BGS], p[CHECK], p[NUMS] = -2, self.today, ""
+
+    # -- what to read next
+
+    def queues(self):
+        t, q = self.today, collections.defaultdict(list)
+        for s, p in self.p.items():
+            if not p[CLS] or not p[FAC]:
+                if p[BGS] != -2 or p[CHECK] + p[EVERY] <= t: q["profile"].append((-(p[SEEN] or 0), 0, s))
+                continue
+            if not p[CHECK]:
+                y = self.yields.get(p[GUILD], (0, 0))
+                hope = (y[1] + 1) / (y[0] + 3) * (1 if p[LVL] >= 60 else 0.5 if p[LVL] >= 50 else 0.15)
+                q["unread"].append((-(p[SEEN] or 0), -hope, s))
+                continue
+            due = p[CHECK] + p[EVERY] - t
+            if p[BGS] > 0:
+                if due <= 0: q["refresh"].append((due, -p[BGS], s))
+                if p[BGS] >= 5 and p[FULL] + DETAIL_DAYS <= t:      # the spec matters most for those who may be healers
+                    q["detail"].append((p[CLS] not in HEALER_CLASSES, p[FULL], -p[BGS], s))
+                if p[GUILD] == "?" and p[BGS] >= 5: q["profile"].append((1, -p[BGS], s))
+            elif due <= 0: q["idle"].append((due, s))
+        for s, g in self.g.items():
+            if not g[GDAY]: q["newguild"].append((s,))
+            elif g[GDAY] + ROSTER_DAYS <= t: q["roster"].append((g[GDAY], s))
+        for k in q: q[k].sort(reverse=True)       # taken from the end
+        return q
+
+    READ = dict(profile="read_profile", unread="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail",
+                newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", retail="read_retail")
+    # Share of each kind while there is work of that kind; what is not used goes to the others.
+    SHARE = dict(profile=6, newguild=8, refresh=10, unread=9, detail=4, roster=2, idle=1, discover=6)
+
+    def discover(self, n):
+        """The next n steps towards unknown guilds."""
+        out = []
+        if self.boards is None:
+            self.boards = []
+            return [("boards", None)]
+        while len(out) < n:
+            name = self.names.popleft() if self.names else None
+            if name is None and len(self.people) < 200 and self.boards: out.append(("board", self.boards.pop())); continue
+            # half of the steps look for retail guild names, half try words
+            if name is None and self.people and len(out) % 2: out.append(("retail", self.people.pop())); continue
+            if name is None: name = next(self.words, None)
+            if name is None:
+                if not self.people: break
+                out.append(("retail", self.people.pop())); continue
+            if name and name not in self.tried and name not in self.g:
+                self.tried.add(name)
+                out.append(("probe", name))
+        self.discover_calls += len(out)
+        return out
+
+    def batch(self, q, size, discover):
+        out = []
+        live = {k: self.SHARE[k] for k in self.SHARE if q.get(k) or (k == "discover" and discover)}
+        if "discover" in live:
+            out += self.discover(size * live["discover"] // sum(live.values()) if len(live) > 1 else size)
+            del live["discover"]
+        while len(out) < size:
+            live = {k: n for k, n in live.items() if q.get(k)}
+            if not live: break
+            room = size - len(out)
+            for k, n in live.items():
+                for _ in range(max(1, room * n // sum(live.values()))):
+                    if q[k]: out.append((k, q[k].pop()[-1]))
+        return out
+
+    def run(self, deadline, max_calls=0, max_discover=0):
+        start, last, round_ = time.time(), 0, 0
+        with cf.ThreadPoolExecutor(20) as pool:
+            while time.time() < deadline and not (max_calls and self.api.calls >= max_calls):
+                if round_ % 12 == 0: q = self.queues()
+                round_ += 1
+                more = self.discover_calls < max_discover
+                work = self.batch(q, 300, more)
+                if not work:
+                    q = self.queues()
+                    work = self.batch(q, 300, more)
+                    if not work: break
+                jobs = [pool.submit(getattr(self, self.READ[k]), s) for k, s in work]
+                for (k, s), j in zip(work, jobs):
+                    try: kind, key, x = j.result()
+                    except Exception as e:
+                        self.count["failed"] += 1
+                        if self.count["failed"] <= 3: print("failed:", k, s, repr(e)[:200], flush=True)
+                        continue
+                    if k == "probe":
+                        self.count["guild names tried"] += 1
+                        if kind == "roster":
+                            self.count["guilds found by name"] += 1
+                            self.count["level 50+ in them"] += sum(m[2] >= 50 for m in x[2])
+                    self.apply(kind, key, x)
+                if time.time() - last > 300:
+                    last = time.time()
+                    print(f"{last - start:6.0f}s  calls {self.api.calls}  left {({k: len(v) for k, v in q.items()})}  {dict(self.count)}  {dict(self.api.codes)}", flush=True)
+
+    def expire(self):
+        """Nothing older than 28 days stays: such players go back to being only a name in a guild."""
+        for s in list(self.p):
+            p = self.p[s]
+            if p[CHECK] and p[CHECK] + KEEP < self.today:
+                if p[BGS] == -2 and p[SEEN]: continue           # holds no data, only that the name was not found
+                if p[GUILD] in self.g: p[BGS], p[CHECK], p[EVERY], p[FULL], p[RANK], p[SPEC], p[NUMS] = -1, 0, 3, 0, 0, "", ""
+                else: del self.p[s]
+
+    def inbox(self, path):
+        """Lines 'b First Last' (seen in a battleground), 'w First Last' (seen in the world), 'g Guild Name'."""
+        if not path or not os.path.exists(path): return
+        seen = known = 0
+        for row in open(path, encoding="utf-8"):
+            kind, _, name = row.strip().partition(" ")
+            name = name.strip()
+            if not name or len(name) > 60 or re.search(r"[\t|\]\[/\\?#%&]", name): continue
+            if kind == "g":
+                self.g.setdefault(guild_slug(name), [name, "", 0, 0, 0])
+                continue
+            s = slug(name)
+            p = self.p.get(s)
+            if kind == "b" and not (p and p[SEEN]):
+                seen += 1
+                known += bool(p and p[BGS] > 0)
+            if not p: p = self.p[s] = [name] + NEW[1:]
+            if kind == "b": p[SEEN] = self.today
+            elif not p[SEEN] and not p[CHECK]: p[SEEN] = 1
+        if seen:
+            print(f"inbox: {seen} new names from battlegrounds, {known} already in the lists ({100 * known // seen}%)")
+            self.meta["coverage"] = (self.meta.get("coverage", "") + f" {self.today}:{known}/{seen}").strip()[-400:]
+
+
+def summary(players, guilds):
+    c = collections.Counter()
+    for p in players.values():
+        c["names"] += 1
+        if not p[CHECK]: c["unread"] += 1
+        if p[BGS] > 0:
+            c["with battlegrounds"] += 1
+            c[{"H": "Horde", "A": "Alliance"}.get(p[FAC], "?")] += 1
+            if p[BGS] >= 5: c["5+"] += 1
+            if p[LVL] >= 60: c["level 60"] += 1
+    c["guilds"] = len(guilds)
+    return dict(c)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("region"); ap.add_argument("state")
+    ap.add_argument("--hours", type=float, default=5); ap.add_argument("--calls", type=int, default=0)
+    ap.add_argument("--inbox", default=""); ap.add_argument("--words", default=""); ap.add_argument("--discover", type=int, default=0, help="steps spent on finding guilds")
+    a = ap.parse_args()
+    t0 = time.time()
+    players, guilds, meta = load(a.state)
+    print("start:", summary(players, guilds), flush=True)
+    api = Api(a.region)
+    c = Crawl(api, players, guilds, meta, day())
+    c.expire()
+    c.inbox(a.inbox)
+    if a.words and os.path.exists(a.words):
+        words = [guild_slug(l) for l in open(a.words, encoding="utf-8") if l.strip()]
+        at = int(meta.get("word", "0") or 0) % max(1, len(words))
+        def walk():         # goes on where the last run stopped
+            for i, w in enumerate(words[at:] + words[:at]):
+                meta["word"] = str((at + i + 1) % len(words))
+                yield w
+        c.words = walk()
+    try: c.run(t0 + a.hours * 3600, a.calls, a.discover)
+    finally: save(a.state, players, guilds, meta)
+    print("end:", summary(players, guilds), dict(c.count), dict(api.codes), f"{time.time() - t0:.0f}s, {api.calls} calls")
+    if api.calls > 200 and api.codes[200] + api.codes[404] < api.calls * 0.7: sys.exit("too many failed requests")

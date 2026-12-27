@@ -6,6 +6,7 @@ move-folders:
 ignore:
   - tests
   - tools
+  - names
   - README.md
   - CHANGES.md
 

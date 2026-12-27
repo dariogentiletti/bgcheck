@@ -1,7 +1,7 @@
 import sys
 from lupa.lua51 import LuaRuntime
 lua = LuaRuntime(unpack_returned_tuples=True)
-import os; D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '')
+import os; D = os.path.join(os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() and 'check_data' not in __file__ else HERE, '..', '')
 lua.execute(r'''
 date, time = os.date, os.time
 tinsert = table.insert
@@ -109,7 +109,12 @@ UnitPopupManager = { OpenMenu = function(self, which, ctx) openTags = { "MENU_UN
 function hooksecurefunc(t, k, fn) local old = t[k]; t[k] = function(...) old(...); fn(...) end end
 UIParent = UIParent or CreateFrame('Frame','UIP'); UIParent.GetHeight = function() return 768 end; UIParent.GetEffectiveScale = function() return 1 end
 function GetCursorPosition() return 500, 700 end
-C_AddOns = { IsAddOnLoaded = function() return false end }
+C_AddOns = { IsAddOnLoaded = function() return false end, LoadAddOn = function(n) loadedAddon = n end }
+sentMessages = {}; lockdown = false
+C_ChatInfo = { RegisterAddonMessagePrefix = function() end, InChatMessagingLockdown = function() return lockdown end,
+  SendAddonMessage = function(p, m, c) assert(#m <= 255, "message too long"); sentMessages[#sentMessages + 1] = c .. " " .. m; return 0 end }
+function IsInGuild() return true end function GetGuildInfo(u) return u == "nameplate1" and "Some Guild" or nil end
+function GetCurrentRegion() return 3 end
 -- scoreboard
 local function sb(name, guid, faction, class, kb, hk, d, honor, dmg, heal, caps, rets)
   return { name = name, guid = guid, faction = faction, classToken = class, killingBlows = kb, honorableKills = hk, deaths = d,
@@ -136,6 +141,7 @@ ev(nil, "PLAYER_LOGIN")
 ev(nil, "PLAYER_ENTERING_WORLD")
 for _, fn in ipairs(timers) do fn() end; timers = {}
 local function run() local t = timers; timers = {}; for _, fn in ipairs(t) do fn() end end
+BGCheckDB.met["P-4"] = { 0, 0, 5, 0 }    -- stored by player id by an older version
 -- battleground 1: a win
 curMap = "Warsong Gulch"
 ev(nil, "PLAYER_ENTERING_WORLD"); run()
@@ -151,12 +157,18 @@ curMap = "Warsong Gulch"
 ev(nil, "PLAYER_ENTERING_WORLD"); run()
 ev(nil, "PVP_MATCH_COMPLETE", 0, 300)
 ev(nil, "UPDATE_BATTLEFIELD_SCORE")
+for _ = 1, 12 do run() end
 curMap = nil
 ev(nil, "PLAYER_ENTERING_WORLD"); run()
-print("P-3", BGCheckDB.met["P-3"] and table.concat(BGCheckDB.met["P-3"], ","), "P-4", BGCheckDB.met["P-4"] and table.concat(BGCheckDB.met["P-4"], ","), "results", BGCheckDB.matches[1].result, BGCheckDB.matches[2].result)
-print("matches", #BGCheckDB.matches, "met P-2", BGCheckDB.met["P-2"] and table.concat(BGCheckDB.met["P-2"], ","), "marks", BGCheckDB.matches[2] and BGCheckDB.matches[2].marks, BGCheckDB.matches[1] and BGCheckDB.matches[1].marks)
-local e = BGCheckDB.met["P-2"]; assert(e[1] == 1 and e[2] == 1, "with record")
-local e3 = BGCheckDB.met["P-3"]; assert(e3[3] == 1 and e3[4] == 1, "against record")
+print("results", BGCheckDB.matches[1].result, BGCheckDB.matches[2].result, "marks", BGCheckDB.matches[2].marks, BGCheckDB.matches[1].marks)
+local e = BGCheckDB.met["Foe-Bar"]; assert(e[1] == 1 and e[2] == 1, "with record")
+local e3 = BGCheckDB.met["Enemy-One"]; assert(e3[3] == 1 and e3[4] == 1, "against record")
+local e4 = BGCheckDB.met["Enemy-Two"]; assert(e4[3] == 6 and e4[4] == 1 and not BGCheckDB.met["P-4"], "old record not moved to the name")
+assert(BGCheckDB.names["Enemy One"]:sub(1, 1) == "b" and BGCheckDB.names["Foe Bar"], "names from the scoreboard")
+assert(BGCheckDB.matches[1].found[2] == 1 and BGCheckDB.matches[1].found[4] == 2 and BGCheckDB.matches[1].found[3] == 0, "coverage of the match")
+for _ = 1, 30 do run() end
+local shared = table.concat(sentMessages, "\n")
+assert(shared:find("INSTANCE_CHAT b:", 1, true) and shared:find("GUILD b:", 1, true) and shared:find("Enemy Two", 1, true), "names not passed on: " .. shared)
 assert(#BGCheckDB.matches == 2 and BGCheckDB.matches[2].marks == 3, "matches")
 hasTarget = true
 assert(next(menus)==nil, "menu still touched")
@@ -174,15 +186,36 @@ BGCheckMenuEntry._scripts.OnMouseDown(BGCheckMenuEntry, "LeftButton")
 assert(compareUnit == "target" and not BGCheckMenuEntry._shown and #openTags == 0, "click failed")
 print("menu ok")
 -- enemies known only by name, from the optional data addon
-function GetCurrentRegion() return 3 end
-BGCheckPublicStats = { euAlliance = { date = "2026-12-27", faction = "Alliance", data = {
-  e = "\nEnemy One|ROGUE|60|7|Combat|40,30,200,1400,180,20,10,30,20,180,1300,170,6,4,50,25,200,1000,100,3,2,10,5,40,400,40,7,1,2,130,80,30,20,5000,90,,\nEnemy Two|PRIEST|60||Shadow Magic|40,30,20,1400,80,,,,,,,,,,,,,,,,,,,,,,,,,40,30,,,1500,,,\n" } },
-  usAlliance = { date = "x", faction = "Alliance", data = { w = "\nWrong Region|ROGUE|60|7|Combat|1\n" } } }
+assert(loadedAddon == "BGCheck_Data", "the data addon of the region was not asked for")
+local function lists(age) return { us = { v = 2, date = "x", time = time(), data = { wr = "\nWrong Region|(`\n" } },
+  eu = { v = 2, date = "2026-12-27", time = time() - age * 86400, data = {
+  en = "\nEnemy One|(`!(#I?aSnta?5+?5a?mja5'%S:aSjI`I$#+&IcjI(\"#!!?5{<t`?\nEnemy Two|*`!!#I?5nt`5!!!!!!!!!p!\n",
+  ["\195\134"] = "\nÆnemy Big|!`!/!{&`uS~\"D`~+$H~x++_`!!!!&\"!z~~-x'{!!}~~~!!!\n" } } } end
+BGCheckPublicStats = lists(31); SlashCmdList.BGCHECK("enemy one"); assert(not (BGCheckDB.players["Enemy-One"] or {}).s, "lists older than 30 days were used")
+BGCheckPublicStats = lists(1)
+SlashCmdList.BGCHECK("ænemy big")
 SlashCmdList.BGCHECK("enemy one")
 local r = BGCheckDB.players["Enemy-One"]
 assert(r and r.s.wsg.w == 30 and r.s.av.o[2] == 2 and r.s.di.d == 40 and r.s.all.pg == 130 and r.s.dw == 30 and r.s.hk == 5000 and r.s.ab.o[2] == 4 and r.s.di.o[3] == 2 and r.s.pot == 90 and r.spec == "Combat" and r.rankNum == 7, "public record wrong")
 assert(r.faction == "Alliance" and r.class == "ROGUE")
+SlashCmdList.BGCHECK("Ænemy big")
+local x = BGCheckDB.players["Ænemy-Big"]
+assert(x and x.s.wsg.d == 700000 and x.s.wsg.hk == 99999 and x.s.all.g == 3005 and x.s.all.w == 2001 and x.s.dl == 2489 and x.s.hk == 123456 and x.s.pot == 2490 and x.s.band == 18690 and x.faction == "Horde" and not x.spec, "big numbers wrong")
+BGCheckDB.players["Ænemy-Big"] = nil
+local h = (function() SlashCmdList.BGCHECK("enemy two"); return BGCheckDB.players["Enemy-Two"] end)()
+assert(h.spec == "Holy" and h.publicHealer == true and h.s.ab.g == 0 and h.s.wsg.w == 30 and h.s.all.g == 40, "healer record wrong")
+BGCheckDB.players["Enemy-Two"] = nil
+-- the newer of two readings counts: more battlegrounds means newer
+local mine = { name = "Enemy One", class = "ROGUE", faction = "Alliance", t = time(), s = { all = { g = 100, pg = 100, w = 1, kb = 1, hk = 1, d = 1 }, wsg = { g = 1, w = 0, kb = 0, hk = 0, d = 0, o = {} }, epics = 9, dw = 1, dl = 1, hk = 5 } }
+BGCheckDB.players["Enemy-One"] = mine; SlashCmdList.BGCHECK("enemy one")
+assert(mine.s.all.g == 130 and mine.s.epics == 9 and mine.s.wsg.w == 30 and mine.t < time() - 3600, "older reading kept")
+mine.s.all.g = 131; mine.s.wsg.w = 31; SlashCmdList.BGCHECK("enemy one"); assert(mine.s.wsg.w == 31, "newer reading overwritten")
 BGCheckDB.players["Enemy-One"] = nil
+-- names: around you, heard from others, not when already listed or switched off
+ev(nil, "NAME_PLATE_UNIT_ADDED", "nameplate1"); assert(BGCheckDB.guilds["Some Guild"], "guild name not noted")
+ev(nil, "CHAT_MSG_ADDON", "BGCHECK", "b:New Person;Enemy One;Bad|Name;One"); assert(BGCheckDB.names["New Person"] and not BGCheckDB.names["Bad|Name"] and not BGCheckDB.names["One"], "heard names")
+ev(nil, "CHAT_MSG_ADDON", "OTHER", "b:Not Ours"); assert(not BGCheckDB.names["Not Ours"])
+SlashCmdList.BGCHECK("share"); ev(nil, "CHAT_MSG_ADDON", "BGCHECK", "b:Too Late"); assert(not BGCheckDB.names["Too Late"], "still collecting when off"); SlashCmdList.BGCHECK("share")
 print("public ok")
 ev(nil, "INSPECT_ACHIEVEMENT_READY", "P-2")
 assert(notified == "target", "no inspect started for the rank")

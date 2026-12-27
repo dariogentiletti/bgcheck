@@ -6,13 +6,11 @@
 -- recaps each battleground you finish.
 
 local ADDON, ns = ...
-local BENCH = ns.BENCH or {}
+local MED = ns.MED or {}
 local DUEL = ns.DUEL or { 43, 50, 57, 72 }
-local OBJ = ns.OBJ or {}
-local OBJ_EST = ns.OBJ_EST or {}
 
 -- Objective thresholds are per game and mark roughly the top 15% of players
--- for that objective (pvpforeverwow.com data, 2026-12-25).
+-- for that objective; Benchmarks.lua has the current ones.
 local MAPS = {
 	{ key = "wsg", short = "WSG", name = "Warsong Gulch", idP = 52, idW = 105, instance = 489, obj = {
 		{ stat = "flags captured",  label = "Flags captured",  role = "Flag carrier", thr = 0.42 },
@@ -29,7 +27,12 @@ local MAPS = {
 		{ stat = "bases defended",  label = "Bases defended",  role = "Defender",     thr = 0.10 } } },
 }
 local MAP_BY_KEY = {}
-for _, m in ipairs(MAPS) do MAP_BY_KEY[m.key] = m end
+for _, m in ipairs(MAPS) do
+	MAP_BY_KEY[m.key] = m
+	for i, thr in ipairs(ns.ROLE and ns.ROLE[m.key] or {}) do
+		if thr and m.obj[i] then m.obj[i].thr = thr end
+	end
+end
 local TOTAL = { key = "all", name = "Total" }
 
 -- Statistics outside the per-map set. id is the game's statistic ID, used
@@ -309,10 +312,10 @@ local function Metrics(st)
 	return m
 end
 
--- Who someone is compared with: "Horde|WARLOCK". Win rates differ far too much
--- between the factions (EU Horde win about 75% of Arathi Basin, EU Alliance
--- about 27%) to rate everyone against one median.
-local function Kind(rec)
+-- Who someone is compared with: "Horde|WARLOCK", healers "Horde|PRIEST+".
+-- Win rates differ far too much between the factions (EU Horde win about 75%
+-- of Arathi Basin, EU Alliance about 27%) to rate everyone against one median.
+local function BaseKind(rec)
 	local faction = rec.faction
 	if faction ~= "Horde" and faction ~= "Alliance" then
 		faction = UnitFactionGroup and UnitFactionGroup("player") or "Horde"
@@ -320,23 +323,18 @@ local function Kind(rec)
 	return faction .. "|" .. (rec.class or "ANY")
 end
 
+local IsHealer
+local function Kind(rec)
+	return BaseKind(rec) .. (IsHealer(rec) and "+" or "")
+end
+
 local benchCache = {}
 local function Bench(kind)
 	if benchCache[kind] then return benchCache[kind] end
-	local faction, class = kind:match("^(%a+)|(%a+)$")
-	local base = BENCH[class] or BENCH.ANY
-	local region = GetCurrentRegion and GetCurrentRegion() == 3 and "EU" or "US"
-	local group = ns.GROUP and ns.GROUP[region .. (faction or "")]
-	local old = ns.GROUP and ns.GROUP.old
-	local out = { all = base.all }
-	for _, mp in ipairs(MAPS) do
-		local k = mp.key
-		out[k] = {}
-		for metric, v in pairs(base[k]) do
-			local g, o = group and group[k][metric], old and old[k][metric]
-			out[k][metric] = g and o and { v[1] * g[1] / o[1], v[2] * g[2] / o[2], v[3] * g[3] / o[3] } or v
-		end
-	end
+	local faction, class, heals = kind:match("^(%a+)|(%a+)(%+?)$")
+	local region = GetCurrentRegion and GetCurrentRegion() == 1 and "US" or "EU"
+	local t = MED[region .. (faction or "")] or MED["EU" .. (faction or "")] or MED.EUHorde or {}
+	local out = t[(class or "ANY") .. (heals or "")] or t[class or "ANY"] or t.ANY or {}
 	benchCache[kind] = out
 	return out
 end
@@ -344,12 +342,6 @@ end
 -- class is a Kind; key is a map key, "all", or a reference table made by MixRef.
 local function Ref(class, key, metric)
 	if type(key) == "table" then return key[metric] end
-	if metric == "objg" then
-		-- By class where the published data has it (Warsong Gulch, Alterac
-		-- Valley); an all-class estimate for the other two maps.
-		local o = OBJ[class:match("|(%a+)$")] or OBJ.ANY
-		return (o and o[key]) or OBJ_EST[key]
-	end
 	local b = Bench(class)[key]
 	return b and b[metric]
 end
@@ -399,23 +391,30 @@ end
 
 -- A healer by talents when they are known, else by lifetime healing against
 -- lifetime damage; but not someone who kills like the damage dealers do.
-local function IsHealer(rec)
+local healerCache = setmetatable({}, { __mode = "k" })
+function IsHealer(rec)
 	local s = rec.s
 	local heals = rec.class and HEAL_TREE[rec.class]
 	if not heals or not s then return false end
+	local c = healerCache[rec]
+	if c and c[1] == s and c[2] == rec.specIndex and c[3] == rec.publicHealer and c[4] == (s.all and s.all.g) then return c[5] end
 	local healer
 	local m = Metrics(s.all)
-	local r = m and m.g >= MIN_GAMES_TOTAL and Rate(Kind(rec), MixRef(s, Kind(rec)), "kbg", m.kbg)
+	local r = m and m.g >= MIN_GAMES_TOTAL and Rate(BaseKind(rec), MixRef(s, BaseKind(rec)), "kbg", m.kbg)
 	if rec.specIndex then
 		healer = heals[rec.specIndex]
 	elseif rec.publicHealer ~= nil then
 		healer = rec.publicHealer
+	elseif rec.public then
+		healer = r == -1    -- spec unknown: hardly any kills is the best sign
 	elseif s.heal and s.dmg then
 		-- Lifetime damage includes levelling, so with very few kills a smaller
 		-- share of healing is enough.
 		healer = s.heal > s.dmg or (r == -1 and s.heal > s.dmg * 0.5)
 	end
-	return healer and not (r and r >= 1) or false
+	healer = healer and not (r and r >= 1) or false
+	healerCache[rec] = { s, rec.specIndex, rec.publicHealer, s.all and s.all.g, healer }
+	return healer
 end
 
 -- What they do on a map: an objective role when one stands out, else
@@ -907,78 +906,283 @@ local function UnitKey(unit)
 	return NameKey(name), name
 end
 
--- Players from the lists of public statistics in the addon BGCheck_Data, built
--- from the Blizzard API by tools/collect.py. Forever hides enemies from addons
--- during a match but always gives their names on the scoreboard, so this is how
--- they are known. A list is one text per first letter with a line per player:
--- Name|CLASS|level|rank|spec|numbers in the order of LAYOUT
-local PublicRecord, PublicDate
-do
-	local cache = {}
-	-- map, number of objectives; each map is played, won, KB, HK, deaths, objectives
-	local LAYOUT = { { "wsg", 2 }, { "ab", 2 }, { "av", 2 }, { "di", 3 } }
-	local HEALS = { Holy = true, Discipline = true, Restoration = true }
-	local REGIONS = { "us", "kr", "eu", "tw" }
+-- Forever runs the Midnight API, where some values in battlegrounds come back
+-- "secret" and error on comparison. Plain() keeps only readable ones.
+local function Plain(v)
+	if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+	return v
+end
 
-	local function Lists()
-		local all = type(BGCheckPublicStats) == "table" and BGCheckPublicStats
+-- Players from the lists of public statistics: one addon per region, loaded
+-- when it is first needed (BGCheck_Data for Europe), built from the Blizzard
+-- API by tools/crawl.py and tools/pack.py. Forever hides enemies from addons
+-- during a match but always gives their names on the scoreboard, so this is how
+-- they are known.
+local PublicRecord, PublicInfo, Freshest
+do
+	local REGIONS = { "us", "kr", "eu", "tw" }
+	local ADDONS = { us = "BGCheck_Data_US", eu = "BGCheck_Data" }
+	local CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+	-- map, number of objectives; a map is played, won, KB, HK, deaths, objectives
+	local LAYOUT = { { "wsg", 2 }, { "ab", 2 }, { "av", 2 }, { "di", 3 } }
+	local MAX_AGE = 30 * 86400    -- Blizzard's data may not be shown when older
+	local cache, asked = {}, false
+
+	local function List()
 		local region = REGIONS[GetCurrentRegion and GetCurrentRegion() or 0]
-		if not all or not region then return {} end
-		return { all[region .. "Horde"], all[region .. "Alliance"] }, all[region .. "Horde"] or all[region .. "Alliance"]
+		if not region then return nil end
+		if not asked then
+			asked = true
+			local load = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
+			if load and ADDONS[region] then pcall(load, ADDONS[region]) end
+		end
+		local list = type(BGCheckPublicStats) == "table" and BGCheckPublicStats[region]
+		if type(list) ~= "table" or list.v ~= 2 then return nil end
+		if time() - (list.time or 0) > MAX_AGE then return nil, true end
+		return list
 	end
 
-	local function Parse(name, line, list)
-		local class, level, rank, spec, numbers = line:match("^(%u+)|(%d*)|(%d*)|([^|]*)|(.*)$")
+	-- Numbers are written with 90 characters: 0 to 59 takes one, more takes
+	-- two to four. Zeros at the end of a line are left out.
+	local DIGIT, digits = {}, 0
+	for c = 33, 126 do
+		if c ~= 91 and c ~= 92 and c ~= 93 and c ~= 124 then DIGIT[c], digits = digits, digits + 1 end
+	end
+	local line, pos
+	local function Next()
+		local d = DIGIT[line:byte(pos)] or 0
+		pos = pos + 1
+		return d
+	end
+	local function Num()
+		local a = Next()
+		if a < 60 then return a end
+		local b = Next()
+		if a < 87 then return 60 + (a - 60) * 90 + b end
+		local c = Next()
+		if a < 89 then return 2490 + (a - 87) * 8100 + b * 90 + c end
+		return 18690 + b * 8100 + c * 90 + Next()
+	end
+
+	local function Parse(name, text, date)
+		line, pos = text, 1
+		local who = Num()
+		local class = CLASSES[math.floor(who / 2) + 1]
 		if not class then return nil end
-		local v, i = {}, 0
-		for x in (numbers .. ","):gmatch("([^,]*),") do
-			i = i + 1
-			v[i] = tonumber(x) or 0
+		local rec = { name = name, class = class, faction = who % 2 == 1 and "Alliance" or "Horde", t = 0, d = date, public = true }
+		rec.level = Num()
+		rec.publicRank = Num()
+		local tree = Num()
+		if tree > 0 then
+			rec.spec = TREES[class][tree]
+			rec.publicHealer = HEAL_TREE[class] and HEAL_TREE[class][tree] or false
 		end
-		if i < 37 then return nil end
-		local st, all, o = {}, { pg = 0, d = 0, kb = 0, hk = 0, objN = 0 }, 1
+		local st, all = {}, { w = 0, pg = 0, d = 0, kb = 0, hk = 0, objN = 0 }
 		for _, l in ipairs(LAYOUT) do
-			local m = { g = math.max(v[o], v[o + 1]), w = v[o + 1], kb = v[o + 2], hk = v[o + 3], d = v[o + 4], o = {}, objN = 0 }
-			for k = 1, l[2] do
-				m.o[k] = v[o + 4 + k]
-				m.objN = m.objN + m.o[k]
+			local m = { g = Num(), w = 0, kb = 0, hk = 0, d = 0, o = {}, objN = 0 }
+			for i = 1, l[2] do m.o[i] = 0 end
+			if m.g > 0 then
+				for _, k in ipairs({ "w", "kb", "hk", "d" }) do m[k] = Num() end
+				for i = 1, l[2] do
+					m.o[i] = Num()
+					m.objN = m.objN + m.o[i]
+				end
 			end
-			o = o + 5 + l[2]
 			st[l[1]] = m
 			all.pg = all.pg + m.g
-			all.d, all.kb, all.hk, all.objN = all.d + m.d, all.kb + m.kb, all.hk + m.hk, all.objN + m.objN
+			for _, k in ipairs({ "w", "d", "kb", "hk", "objN" }) do all[k] = all[k] + m[k] end
 		end
-		all.g, all.w = math.max(v[o], all.pg), v[o + 1]
-		st.all, st.dw, st.dl, st.hk = all, v[o + 2], v[o + 3], math.max(v[o + 4], all.hk)
-		st.pot, st.stone, st.band = v[o + 5], v[o + 6], v[o + 7]
-		return { name = name, class = class, level = tonumber(level), faction = list.faction, publicRank = tonumber(rank),
-			spec = spec ~= "" and spec:gsub(" Magic$", ""):gsub(" Combat$", "") or nil,
-			publicHealer = HEALS[spec] or false, s = st, t = 0, d = list.date, public = true }
+		all.g = all.pg + Num()
+		all.w = all.w + Num()
+		for _, k in ipairs({ "dw", "dl", "hk", "pot", "stone", "band" }) do st[k] = Num() end
+		st.hk = math.max(st.hk, all.hk)
+		st.all, rec.s = all, st
+		return rec
+	end
+
+	-- Players are grouped by the first two bytes of their name, A to Z in
+	-- lower case.
+	local function Group(name)
+		local a, b = name:byte(1, 2)
+		local function low(c) return c and (c >= 65 and c <= 90 and c + 32 or c) end
+		return b and string.char(low(a), low(b)) or string.char(low(a))
 	end
 
 	function PublicRecord(name)
 		if type(name) ~= "string" or name == "" then return nil end
 		name = name:gsub("%-", " ")
 		if cache[name] == nil then
-			local lists, any = Lists()
-			if not any then return nil end
+			local list = List()
+			if not list then return nil end
 			cache[name] = false
-			for _, list in pairs(lists) do
-				local chunk = list.data[name:sub(1, 1):lower()] or list.data["_"] or ""
-				local _, stop = chunk:find("\n" .. name .. "|", 1, true)
-				if stop then
-					cache[name] = Parse(name, chunk:match("[^\n]*", stop + 1), list) or false
-					break
-				end
+			local chunk = list.data[Group(name)]
+			local stop = chunk and select(2, chunk:find("\n" .. name .. "|", 1, true))
+			if stop then
+				local ok, rec = pcall(Parse, name, chunk:match("[^\n]*", stop + 1), list.date)
+				cache[name] = ok and rec or false
 			end
 		end
 		return cache[name] or nil
 	end
 
-	function PublicDate()
-		local _, any = Lists()
-		return any and any.date
+	-- The day of the lists and whether they are too old to be used.
+	function PublicInfo()
+		local list, old = List()
+		return list and list.date, old
 	end
+
+	-- Lifetime totals only go up, so of two readings of a player the one with
+	-- more battlegrounds is the newer. Gear, damage and healing are not in the
+	-- lists and stay from when the player was last seen.
+	function Freshest(key, name)
+		local rec, public = db.players[key], PublicRecord(name)
+		if not public then return rec end
+		if not (rec and rec.s and rec.s.all) then return public end
+		if public.s.all.g > (rec.s.all.g or 0) then
+			local s = {}
+			for k, v in pairs(rec.s) do s[k] = v end
+			for k, v in pairs(public.s) do s[k] = v end
+			rec.s, rec.t = s, math.min(rec.t or 0, time() - STALE - 1)    -- read again when in view
+			rec.level = math.max(rec.level or 0, public.level or 0)
+		end
+		return rec
+	end
+end
+
+-- Your results with and against a player: with won, lost; against won, lost.
+-- Kept by name, because player ids cannot be read during a match; what was
+-- stored by id before moves over.
+local function MetWith(key, guid, create)
+	local e, old = db.met[key], guid and db.met[guid]
+	if old then
+		if e then for i = 1, 4 do e[i] = e[i] + old[i] end else e = old end
+		db.met[key], db.met[guid] = e, nil
+	elseif not e and create then
+		e = { 0, 0, 0, 0 }
+		db.met[key] = e
+	end
+	return e
+end
+
+-- Names for the lists. Blizzard answers questions about a character but has
+-- no list of them, so new players are found by their names: those on the
+-- scoreboard and around you who are not in the lists yet, and the guilds of
+-- people around you. They are kept for three weeks, passed on to BG Check
+-- users in your group and guild, and reach the lists through the author.
+-- Names only; "/bgc share" turns it off.
+local NoteName, NoteUnit, ShareNames, HearNames, PruneNames
+do
+	local PREFIX = "BGCHECK"
+	local MAX_NAMES, MAX_GUILDS, KEEP_DAYS = 5000, 3000, 21
+	local GROUP = { b = "names", w = "names", g = "guilds" }
+	local counts, sent, queue = { names = 0, guilds = 0 }, {}, {}
+
+	local function Today() return math.floor(time() / 86400) end
+
+	-- kind: b seen in a battleground, w around you, g a guild
+	function NoteName(name, kind)
+		if not db or db.share == false or type(name) ~= "string" then return end
+		if #name < 2 or #name > 60 or name:find("[%c|;:]") then return end
+		local store = db[GROUP[kind]]
+		if kind ~= "g" then
+			local first, last = name:match("^(%S+)[ %-](%S+)$")
+			if not first or name:find("%d") then return end
+			name = first .. " " .. last
+			if PublicRecord(name) then return end
+		end
+		local old = store[name]
+		if not old then
+			local max = kind == "g" and MAX_GUILDS or MAX_NAMES
+			if counts[GROUP[kind]] >= max then return end
+			counts[GROUP[kind]] = counts[GROUP[kind]] + 1
+		elseif kind == "w" and old:sub(1, 1) == "b" then
+			kind = "b"
+		end
+		store[name] = kind .. Today()
+	end
+
+	function NoteUnit(unit)
+		if not db or db.share == false or not Plain(UnitIsPlayer(unit)) then return end
+		local first, last = UnitName(unit)
+		first, last = Plain(first), Plain(last)
+		if first and last and last ~= "" then NoteName(first .. " " .. last, "w") end
+		local guild = GetGuildInfo and Plain((GetGuildInfo(unit)))
+		if guild then NoteName(guild, "g") end
+	end
+
+	-- Forgets names that made it into the lists and old ones, a few at a time.
+	function PruneNames()
+		counts.names, counts.guilds = 0, 0
+		local todo = {}
+		for _, k in ipairs({ "names", "guilds" }) do
+			for name, v in pairs(db[k]) do
+				counts[k] = counts[k] + 1
+				todo[#todo + 1] = { k, name, tonumber(v:sub(2)) or 0 }
+			end
+		end
+		local i, today = 0, Today()
+		local function step()
+			for _ = 1, 150 do
+				i = i + 1
+				local t = todo[i]
+				if not t then return end
+				if today - t[3] > KEEP_DAYS or (t[1] == "names" and PublicRecord(t[2])) then
+					db[t[1]][t[2]] = nil
+					counts[t[1]] = counts[t[1]] - 1
+				end
+			end
+			C_Timer.After(0.1, step)
+		end
+		step()
+	end
+
+	local function Send()
+		local msg = table.remove(queue, 1)
+		if not msg then return end
+		if not (C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()) then
+			local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg[1], msg[2])
+			if ok and (result == 3 or result == 8) and not msg[3] then    -- too fast: once more, later
+				msg[3] = true
+				table.insert(queue, 1, msg)
+				C_Timer.After(8, Send)
+				return
+			end
+		end
+		if queue[1] then C_Timer.After(1.5, Send) end
+	end
+
+	-- Passes names on that this channel has not had from you today, those from
+	-- battlegrounds first.
+	function ShareNames(channel)
+		if not db or db.share == false or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+		sent[channel] = sent[channel] or {}
+		local idle = queue[1] == nil
+		for _, part in ipairs({ { "b", 6 }, { "g", 3 }, { "w", 3 } }) do
+			local kind, left, text = part[1], part[2], nil
+			for name, v in pairs(db[GROUP[kind]]) do
+				if v:sub(1, 1) == kind and not sent[channel][name] then
+					if text and #text + #name > 230 then
+						queue[#queue + 1] = { kind .. ":" .. text, channel }
+						left, text = left - 1, nil
+						if left == 0 then break end
+					end
+					sent[channel][name] = true
+					text = text and text .. ";" .. name or name
+				end
+			end
+			if text and left > 0 then queue[#queue + 1] = { kind .. ":" .. text, channel } end
+		end
+		if idle and queue[1] then C_Timer.After(1 + math.random() * 5, Send) end
+	end
+
+	function HearNames(prefix, text)
+		if prefix ~= PREFIX then return end
+		local kind, names = (Plain(text) or ""):match("^([bwg]):(.+)$")
+		if not kind then return end
+		for name in names:gmatch("[^;]+") do NoteName(name, kind) end
+	end
+
+	if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
 end
 
 -- The stored record of a player, created on first sight, with who they are.
@@ -998,6 +1202,7 @@ local function Touch(unit, key, name)
 	local mine = UnitFactionGroup and UnitFactionGroup("player")
 	rec.faction = faction or rec.faction
 	rec.hostile = (rec.faction ~= nil and mine ~= nil and rec.faction ~= mine) or false
+	NoteUnit(unit)
 	if not rec.specIndex then
 		local public = PublicRecord(name)
 		if public and public.class == rec.class then rec.spec, rec.publicHealer = public.spec, public.publicHealer end
@@ -1835,7 +2040,7 @@ function UI.Refresh()
 	if isMe or not rec then
 		UI.history:SetText("")
 	else
-		local met = rec.guid and db.met[rec.guid] or db.met[current]
+		local met = MetWith(current, rec.guid)
 		UI.history:SetText(("|cffffd100With you|r  %s        |cffffd100Against you|r  %s"):format(
 			met and Record(met[1], met[2]) or "-", met and Record(met[3], met[4]) or "-"))
 	end
@@ -2157,13 +2362,6 @@ end
 
 local bg    -- the battleground you are in: { map, mapName, enteredAt, startedAt, marks, saved, record }
 
--- Forever runs the Midnight API, where some values in battlegrounds come back
--- "secret" and error on comparison. Plain() keeps only readable ones.
-local function Plain(v)
-	if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
-	return v
-end
-
 local function InBattleground()
 	local _, instanceType = IsInInstance()
 	return instanceType == "pvp"
@@ -2315,15 +2513,16 @@ local function SaveMatch(winner, duration)
 	if winner == 0 or winner == 1 then result = (winner == side) and "win" or "loss" end
 
 	local team = {}
+	local found = { 0, 0, 0, 0 }    -- in the lists and in total: your team, enemies
 	for _, r in ipairs(rows) do
 		if r.faction == side then team[#team + 1] = r end
+		if r ~= mine then
+			local at = r.faction == side and 1 or 3
+			found[at + 1] = found[at + 1] + 1
+			if PublicRecord(r.name) then found[at] = found[at] + 1 else NoteName(r.name, "b") end
+		end
 		if r ~= mine and result ~= "draw" then
-			local id = r.guid or NameKey(r.name)
-			local e = db.met[id]
-			if not e then
-				e = { 0, 0, 0, 0 }    -- with: won, lost; against: won, lost (your results)
-				db.met[id] = e
-			end
+			local e = MetWith(NameKey(r.name), r.guid, true)
 			local won = result == "win"
 			local idx = (r.faction == side) and (won and 1 or 2) or (won and 3 or 4)
 			e[idx] = e[idx] + 1
@@ -2350,7 +2549,7 @@ local function SaveMatch(winner, duration)
 		sec = math.floor(duration + 0.5),
 		damage = mine.damage or 0, healing = mine.healing or 0, kb = mine.kb or 0, hk = mine.hk or 0,
 		deaths = mine.deaths or 0, honor = mine.honor or 0,
-		dmgRank = dmgRank, healRank = healRank, team = #team,
+		dmgRank = dmgRank, healRank = healRank, team = #team, found = found,
 	}
 	rec.role, rec.roleWhy = MatchRole(mine, dmgRank, healRank)
 	rec.avg, rec.avgGames = MapAverages(map)
@@ -2583,10 +2782,9 @@ local function TeamList(side)
 		local isMine = r.faction == Team.side
 		if not r.me and (side == "mine") == isMine then    -- your own line is pinned on top
 			local key = NameKey(r.name)
-			local rec = db.players[key]
-			if not (rec and rec.s) then rec = PublicRecord(r.name) or rec end
+			local rec = Freshest(key, r.name)
 			local e = { name = r.name, class = r.class or (rec and rec.class), key = key, rec = rec,
-				met = (r.guid and db.met[r.guid]) or db.met[key], order = -1, kbg = -1 }
+				met = MetWith(key, r.guid or (rec and rec.guid)), order = -1, kbg = -1 }
 			if rec and InBattleground() then rec.hostile = not isMine end    -- the roster knows the side
 			if rec and rec.s then
 				e.st = rec.s[mapKey] or rec.s.all
@@ -2630,7 +2828,7 @@ local function TeamFill(row, e, enemy)
 	local mapKey = Team.map or "all"
 	local m, I = e.m, e.I
 	if not m then
-		TeamCell(row, "verdict", "Not loaded", GRAY)
+		TeamCell(row, "verdict", enemy and "No data" or "Not loaded", GRAY)
 		for _, k in ipairs({ "g", "pct", "kb", "hk", "kd", "obj", "role" }) do TeamCell(row, k, "-", GRAY) end
 	else
 		local v = I and I.verdict
@@ -2827,6 +3025,7 @@ local function UpdateRoster()
 	local mine, side = FindMe(rows)
 	if mine then mine.me = true end
 	Team.roster, Team.side = rows, side
+	for _, r in ipairs(rows) do NoteName(r.name, "b") end
 	Team.map = bg and bg.map or CurrentMapKey()
 	Team.mapName = bg and bg.mapName or "Battleground"
 end
@@ -2882,10 +3081,13 @@ function Team.Refresh()
 			text = text .. (", showing %d-%d (scroll for more)"):format(Team.offset + 1, math.min(#list, Team.offset + TEAM_ROWS))
 		end
 		if enemy then
-			if PublicDate() then
-				text = text .. ". Statistics from Blizzard, " .. PublicDate()
+			local date, old = PublicInfo()
+			if date then
+				text = text .. ". Statistics from Blizzard, " .. date
+			elseif old then
+				text = text .. ". Update BG Check: the enemy statistics are too old"
 			elseif loaded < #list then
-				text = text .. ". The game hides enemies during a match"
+				text = text .. ". No enemy statistics for your region yet"
 			end
 		elseif loaded < #list then
 			text = text .. ". Players load when they are in view."
@@ -2964,6 +3166,7 @@ local function EnterBattleground()
 end
 
 local function LeaveBattleground()
+	C_Timer.After(15, function() if IsInGuild and IsInGuild() then ShareNames("GUILD") end end)
 	local rec = bg.record
 	if rec then rec.marks = bg.marks end
 	bg = nil
@@ -2980,7 +3183,11 @@ local function OnMatchComplete(winner, duration)
 	bg.winner, bg.duration = winner, duration
 	AskScores()
 	pcall(SaveMatch, winner, duration)
-	C_Timer.After(2, function() if bg then pcall(SaveMatch, winner, duration) end end)
+	C_Timer.After(2, function()
+		if not bg then return end
+		pcall(SaveMatch, winner, duration)
+		ShareNames("INSTANCE_CHAT")
+	end)
 end
 
 local function OnScoreUpdate()
@@ -3202,7 +3409,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({
 	"ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "INSPECT_ACHIEVEMENT_READY", "INSPECT_READY",
 	"UPDATE_BATTLEFIELD_SCORE", "PVP_MATCH_COMPLETE", "PVP_MATCH_ACTIVE", "INSPECT_HONOR_UPDATE",
-	"PLAYER_TARGET_CHANGED", "CHAT_MSG_LOOT",
+	"PLAYER_TARGET_CHANGED", "CHAT_MSG_LOOT", "NAME_PLATE_UNIT_ADDED", "CHAT_MSG_ADDON", "GROUP_JOINED",
 }) do
 	pcall(events.RegisterEvent, events, event)
 end
@@ -3217,6 +3424,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 			db.met = db.met or {}
 			db.matches = db.matches or {}
 			db.streak = db.streak or {}
+			db.names, db.guilds = db.names or {}, db.guilds or {}
 			HookTooltip()
 			if IsLoaded("Blizzard_InspectUI") then HookInspect() end
 		elseif arg1 == "Blizzard_InspectUI" then
@@ -3228,6 +3436,8 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 		BuildMinimapButton()
 		HookUnitMenu()
 		db.tx, db.ty = nil, nil
+		C_Timer.After(12, PruneNames)
+		C_Timer.After(60, function() if IsInGuild and IsInGuild() then ShareNames("GUILD") end end)
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local inside = InBattleground()
 		if inside and not bg then
@@ -3251,6 +3461,15 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 		OnMatchComplete(arg1, arg2)
 	elseif event == "UPDATE_BATTLEFIELD_SCORE" then
 		OnScoreUpdate()
+	elseif event == "NAME_PLATE_UNIT_ADDED" then
+		pcall(NoteUnit, arg1)
+	elseif event == "CHAT_MSG_ADDON" then
+		pcall(HearNames, arg1, arg2)
+	elseif event == "GROUP_JOINED" then
+		C_Timer.After(20, function()
+			if InBattleground() or not (IsInGroup and IsInGroup()) then return end
+			ShareNames(IsInRaid and IsInRaid() and "RAID" or "PARTY")
+		end)
 	elseif event == "CHAT_MSG_LOOT" then
 		OnLoot(arg1)
 	elseif event == "PLAYER_TARGET_CHANGED" then
@@ -3285,6 +3504,7 @@ local function OpenByName(wanted)
 	end
 	for key, rec in pairs(db.players) do
 		if matches(key, rec.name) then
+			if rec.name then Freshest(key, rec.name) end
 			UI.unit = nil
 			Open(key, false)
 			if not rec.s then
@@ -3323,6 +3543,9 @@ SlashCmdList.BGCHECK = function(msg)
 		if BGCheckMinimapButton then
 			if db.minimapHide then BGCheckMinimapButton:Hide() else BGCheckMinimapButton:Show() end
 		end
+	elseif msg == "share" then
+		db.share = db.share == false
+		print("BG Check: finding new players for the lists is " .. (db.share and "on" or "off") .. ".")
 	elseif msg == "ids" then
 		ResolveIDs()
 		if #missing == 0 then
@@ -3332,7 +3555,7 @@ SlashCmdList.BGCHECK = function(msg)
 			for _, name in ipairs(missing) do print("  " .. name) end
 		end
 	elseif msg == "help" then
-		print("BG Check: /bgc (panel for your target or yourself), /bgc <name>, /bgc team, /bgc recap, /bgc tip, /bgc minimap")
+		print("BG Check: /bgc (panel for your target or yourself), /bgc <name>, /bgc team, /bgc recap, /bgc tip, /bgc minimap, /bgc share")
 	elseif msg ~= "" then
 		OpenByName(msg)
 	elseif UI.frame and UI.frame:IsShown() and not UI.attached then
