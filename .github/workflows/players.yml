@@ -14,14 +14,13 @@ permissions:
   contents: write
   actions: write
 
-concurrency:
-  group: players
-
 jobs:
   read:
     if: github.event_name != 'push' || contains(github.event.head_commit.message, '[players ')
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    concurrency:      # one at a time, the next one waits (here and not above, so that other commits do not push it out)
+      group: players
     env:
       BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
       BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
