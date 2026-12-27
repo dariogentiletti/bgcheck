@@ -28,8 +28,7 @@ rm -f eu.gz us.gz
 git add -f Benchmarks.lua BGCheck_Data
 [ "$us" = 0 ] || git add -f BGCheck_Data_US
 
-note="Player statistics of $(date -u +%F): $(printf "%'d" "$n") in Europe"
-[ "$us" = 0 ] || note="$note, $(printf "%'d" "$us") in America"
+note=$(python3 -c "print(f'Player statistics of $(date -u +%F): {$n:,} in Europe' + (f', {$us:,} in America' if $us else ''))")
 [ -z "${DAILY:-}" ] || { printf '%s.\n\n' "$note" | cat - CHANGES.md > /tmp/changes && cp /tmp/changes CHANGES.md; }
 echo "$note"
 

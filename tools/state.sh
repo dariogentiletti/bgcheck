@@ -35,4 +35,8 @@ crypt -salt -in "$file" -out "/tmp/$name"
 for try in 1 2 3; do gh release upload state "/tmp/$name" --repo "$repo" && break; sleep 20; done
 list | grep -q "^$name " || { echo "::error::upload failed"; exit 1; }
 list | tail -n +4 | while read -r _ id; do gh api -X DELETE "repos/$repo/releases/assets/$id"; done
+if [ -e "report-$region.txt" ]; then      # totals on the release page
+  body=$(gh api "repos/$repo/releases/tags/state" --jq .body | grep -v "^$region: " || true)
+  gh release edit state --repo "$repo" --notes "$(printf '%s\n%s' "$body" "$(cat "report-$region.txt")")" >/dev/null || true
+fi
 echo "kept $name"

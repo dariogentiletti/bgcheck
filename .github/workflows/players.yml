@@ -38,7 +38,7 @@ jobs:
               git clone -q --depth 1 --branch data "https://github.com/$GITHUB_REPOSITORY" old && python3 tools/import_old.py old eu eu.gz || true
             fi
             code=0
-            python3 -u tools/crawl.py "$1" "$1.gz" --hours "$2" --inbox "names/$1.txt" --words "tools/words-$1.txt" --discover "$3" || code=$?
+            python3 -u tools/crawl.py "$1" "$1.gz" --hours "$2" --inbox "names/$1.txt" --words "tools/words-$1.txt" --discover "$3" --keep "tools/state.sh put $1 $1.gz" || code=$?
             tools/state.sh put "$1" "$1.gz"
             return $code
           }

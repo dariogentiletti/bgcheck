@@ -10,7 +10,7 @@ Where players come from
 How often a player is read again depends on how much they play: every day when their numbers move a lot,
 every two weeks when they stopped. Nothing is kept longer than 28 days without a fresh reading.
 """
-import argparse, base64, collections, concurrent.futures as cf, json, os, random, re, sys, threading, time
+import argparse, base64, collections, concurrent.futures as cf, json, os, random, re, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from bg import *
 
@@ -288,8 +288,8 @@ class Crawl:
                     if q[k]: out.append((k, q[k].pop()[-1]))
         return out
 
-    def run(self, deadline, max_calls=0, max_discover=0):
-        start, last, round_ = time.time(), 0, 0
+    def run(self, deadline, max_calls=0, max_discover=0, keep=None, every=2400):
+        start, last, round_, kept = time.time(), 0, 0, time.time()
         with cf.ThreadPoolExecutor(20) as pool:
             while time.time() < deadline and not (max_calls and self.api.calls >= max_calls):
                 if round_ % 12 == 0: q = self.queues()
@@ -313,6 +313,9 @@ class Crawl:
                             self.count["guilds found by name"] += 1
                             self.count["level 50+ in them"] += sum(m[2] >= 50 for m in x[2])
                     self.apply(kind, key, x)
+                if keep and time.time() - kept > every:      # a long run must not lose hours of reading
+                    keep()
+                    kept = time.time()
                 if time.time() - last > 300:
                     last = time.time()
                     print(f"{last - start:6.0f}s  calls {self.api.calls}  left {({k: len(v) for k, v in q.items()})}  {dict(self.count)}  {dict(self.api.codes)}", flush=True)
@@ -364,10 +367,24 @@ def summary(players, guilds):
     return dict(c)
 
 
+def report(region, players, guilds):
+    """A few totals for the page of the working data."""
+    s = summary(players, guilds)
+    games = collections.Counter()
+    for p in players.values():
+        v = numbers(p) if p[BGS] > 0 else None
+        if v: games[p[FAC]] += max(v[ALL], sum(v[i] for i in PLAYED))
+    with open(f"report-{region}.txt", "w") as f:
+        f.write(f"{region}: {s.get('with battlegrounds', 0):,} players with battlegrounds (Horde {s.get('Horde', 0):,}, Alliance {s.get('Alliance', 0):,}), "
+                f"{s.get('names', 0):,} names of which {s.get('unread', 0):,} not read yet, {s.get('guilds', 0):,} guilds; games Horde {games['H']:,}, Alliance {games['A']:,}; "
+                f"{time.strftime('%Y-%m-%d %H:%M', time.gmtime())} UTC\n")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("region"); ap.add_argument("state")
     ap.add_argument("--hours", type=float, default=5); ap.add_argument("--calls", type=int, default=0)
+    ap.add_argument("--keep", default="", help="command that stores the working file, run every 40 minutes")
     ap.add_argument("--inbox", default=""); ap.add_argument("--words", default=""); ap.add_argument("--discover", type=int, default=0, help="steps spent on finding guilds")
     a = ap.parse_args()
     t0 = time.time()
@@ -385,7 +402,13 @@ if __name__ == "__main__":
                 meta["word"] = str((at + i + 1) % len(words))
                 yield w
         c.words = walk()
-    try: c.run(t0 + a.hours * 3600, a.calls, a.discover)
-    finally: save(a.state, players, guilds, meta)
+    def keep():
+        save(a.state, players, guilds, meta)
+        report(a.region, players, guilds)
+        if subprocess.run(a.keep, shell=True).returncode: print("::warning::could not store the working file", flush=True)
+    try: c.run(t0 + a.hours * 3600, a.calls, a.discover, keep if a.keep else None)
+    finally:
+        save(a.state, players, guilds, meta)
+        report(a.region, players, guilds)
     print("end:", summary(players, guilds), dict(c.count), dict(api.codes), f"{time.time() - t0:.0f}s, {api.calls} calls")
     if api.calls > 200 and api.codes[200] + api.codes[404] < api.calls * 0.7: sys.exit("too many failed requests")
