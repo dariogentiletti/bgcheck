@@ -949,7 +949,7 @@ do
 			all.d, all.kb, all.hk, all.objN = all.d + m.d, all.kb + m.kb, all.hk + m.hk, all.objN + m.objN
 		end
 		all.g, all.w = math.max(v[o], all.pg), v[o + 1]
-		st.all, st.dw, st.dl, st.hk = all, v[o + 2], v[o + 3], v[o + 4]
+		st.all, st.dw, st.dl, st.hk = all, v[o + 2], v[o + 3], math.max(v[o + 4], all.hk)
 		st.pot, st.stone, st.band = v[o + 5], v[o + 6], v[o + 7]
 		return { name = name, class = class, level = tonumber(level), faction = list.faction, publicRank = tonumber(rank),
 			spec = spec ~= "" and spec:gsub(" Magic$", ""):gsub(" Combat$", "") or nil,

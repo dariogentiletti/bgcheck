@@ -89,6 +89,7 @@ def read(sl, name):
     if p.get("surname"): name = p["name"] + " " + p["surname"]
     if p.get("guild", {}).get("slug"): guilds.add(p["guild"]["slug"])
     pvp = get(base + "/pvp-summary") or {}
+    if not v.get(588): v[588] = pvp.get("honorable_kills") or 0      # missing for a few characters
     spec = main_spec(get(base + "/specializations"))
     cls = CLASSES.get(p["character_class"]["id"])
     if not cls or not name or re.search(r"[|\]\n]", name): return sl, name, bgs, None, None
@@ -109,7 +110,12 @@ for faction in ("Horde", "Alliance"):
         for m in re.finditer(r"^([^|\n]+)\|[A-Z]+\|.*$", open(f, encoding="utf-8").read(), re.M):
             lines[slug(m[1])] = (faction, m[0])
 
-queue = sorted(known, key=lambda s: (known[s][1] != "", known[s][2] < MIN_BG if known[s][1] else False, known[s][1]))
+week = (TODAY - datetime.timedelta(days=5)).isoformat()
+def turn(s):
+    """Players in the lists come first when their numbers are a few days old, then new names, then the rest."""
+    day = known[s][1]
+    return (0 if s in lines and day < week else 1 if not day else 2, day)
+queue = sorted((s for s in known if known[s][1] < week), key=turn)
 if args.limit: queue = queue[:args.limit]
 print(f"{len(known)} names, {len(lines)} with statistics, reading {len(queue)}", flush=True)
 

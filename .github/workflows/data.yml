@@ -6,7 +6,8 @@ name: Data
 
 on:
   schedule:
-    - cron: "23 3 * * 3"    # every Wednesday, 03:23 UTC
+    - cron: "23 3 * * 3"    # every Wednesday, 03:23 UTC: read and publish
+    - cron: "23 3 * * 0"    # every Sunday: read only, mostly new players
   push:
     branches: [main]
   workflow_dispatch:
@@ -49,7 +50,7 @@ jobs:
 
   publish:
     needs: data
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' && github.event.schedule == '23 3 * * 3'
     runs-on: ubuntu-latest
     env:
       CF_API_KEY: ${{ secrets.CF_API_KEY }}
