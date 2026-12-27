@@ -930,6 +930,7 @@ do
 
 	local function List()
 		local region = REGIONS[GetCurrentRegion and GetCurrentRegion() or 0]
+			or (GetCurrentRegionName and tostring(GetCurrentRegionName()):lower())
 		if not region then return nil end
 		if not asked then
 			asked = true
