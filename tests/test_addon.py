@@ -255,6 +255,8 @@ end
 -- names: around you, heard from others, not when already listed or switched off
 ev(nil, "NAME_PLATE_UNIT_ADDED", "nameplate1"); assert(BGCheckDB.guilds["Some Guild"], "guild name not noted")
 ev(nil, "CHAT_MSG_ADDON", "BGCHECK", "b:New Person;Enemy One;Bad|Name;One"); assert(BGCheckDB.names["New Person"] and not BGCheckDB.names["Bad|Name"] and not BGCheckDB.names["One"], "heard names")
+ev(nil, "CHAT_MSG_CHANNEL", "WTS Not Me", "Trade Guy"); ev(nil, "CHAT_MSG_YELL", "help", "Loud-Person"); ev(nil, "CHAT_MSG_SAY", "hi", "Enemy One"); ev(nil, "CHAT_MSG_SAY", "hi", nil)
+assert(BGCheckDB.names["Trade Guy"] and BGCheckDB.names["Loud Person"] and BGCheckDB.names["Enemy One"]:sub(1, 1) == "b" and not BGCheckDB.names["Not Me"], "names from the chat")
 ev(nil, "CHAT_MSG_ADDON", "OTHER", "b:Not Ours"); assert(not BGCheckDB.names["Not Ours"])
 SlashCmdList.BGCHECK("share"); ev(nil, "CHAT_MSG_ADDON", "BGCHECK", "b:Too Late"); assert(not BGCheckDB.names["Too Late"], "still collecting when off"); SlashCmdList.BGCHECK("share")
 print("public ok")

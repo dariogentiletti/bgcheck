@@ -20,7 +20,7 @@ MIN_LEVEL = 10          # the API knows characters from level 10
 RATE = float(os.environ.get("RATE") or 9.6)      # requests a second; the API allows 36,000 an hour
 KEEP = 28               # days
 MAX_DAYS = 3            # the longest a player with battlegrounds waits for the next reading
-ROSTER_DAYS = 7
+ROSTER_DAYS = 3
 DETAIL_DAYS = 12        # rank and spec
 IDLE_DAYS = 24          # characters without battlegrounds
 TRIED_DAYS = 45         # then a guild name may be tried again
@@ -119,6 +119,7 @@ class Crawl:
         self.source, self.lucky, self.known = {}, set(), set()       # guilds found by trying names; those that were known already
         self.discover_calls = 0
         self.noted = set()          # everyone in the inbox
+        self.members = None         # guild: its players when this run began
 
     def left_out(self, s): return bool(self.out) and mark(self.region, s) in self.out
 
@@ -261,6 +262,17 @@ class Crawl:
             g = self.g.setdefault(key, [name, fac, 0, 0, 0])
             g[GNAME], g[GFAC], g[GDAY], g[GTRY] = name, fac, self.today, 0
             g[G50] = sum(m[2] >= 50 for m in members)
+            # who is no longer there probably has a new guild, maybe one that is not known yet
+            if self.members is None:
+                self.members = collections.defaultdict(list)
+                for s, p in self.p.items():
+                    if p[GUILD] in self.g: self.members[p[GUILD]].append(s)
+            here = {m[0] for m in members}
+            for s in self.members.pop(key, ()):
+                p = self.p.get(s)
+                if p and p[GUILD] == key and s not in here:
+                    p[GUILD] = "?"
+                    self.count["left a guild"] += 1
             for s, n, lvl, cls in members:
                 if lvl < MIN_LEVEL: continue
                 if slug(n) != s and slug(n) in self.p:      # known under an address made from the name
@@ -371,9 +383,10 @@ class Crawl:
         return out
 
     def echo(self):
-        """Words that guilds use in their names are often the whole name of another guild."""
+        """Words that guilds use in their names are often the whole name of another guild. Some write them l i k e  t h i s."""
         words = collections.Counter(w for g in self.g for w in g.split("-") if len(w) > 2)
         names = [w for w, _ in words.most_common()] + ["the-" + g for g in self.g if "-" not in g] + [g[4:] for g in self.g if g.startswith("the-")]
+        names += ["-".join(g) for g in self.g if g.isalpha() and 3 <= len(g) <= 12]
         self.pool["echo"] = collections.deque(dict.fromkeys(names))
 
     def remember(self):

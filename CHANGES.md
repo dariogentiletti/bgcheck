@@ -1,3 +1,7 @@
+## 1.2.1
+
+- Finds more players: also notes who writes in public chat (names only, `/bgc share` turns it off)
+
 ## 1.2.0
 - Many more players: the lists now cover far more of the people you meet, on every EU ruleset, and are refreshed every day, every player at least every 3 days
 - Always the newest numbers: what the game shows or what the lists have, whichever is more recent

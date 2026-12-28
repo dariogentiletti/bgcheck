@@ -36,7 +36,7 @@ Two short lines on every player: verdict, style and win rate on the current map.
 
 ## Data and privacy
 - Player statistics: Blizzard Entertainment, World of Warcraft API. Lists older than 30 days are not shown.
-- To find players who are missing from the lists, the addon notes the names of players and guilds you meet and passes them on to BG Check users in your group and guild. Names only, nothing about you. `/bgc share` turns it off.
+- To find players who are missing from the lists, the addon notes the names of players and guilds you meet or see writing in public chat (never what they write) and passes them on to BG Check users in your group and guild. Names only, nothing about you. `/bgc share` turns it off.
 - To have your character left out, open an issue on GitHub (dariogentiletti/bgcheck) or ask in the comments.
 
 BG Check is a fan project, not affiliated with or endorsed by Blizzard Entertainment.

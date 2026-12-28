@@ -79,8 +79,13 @@ for d in range(1, 46):
     bg.save(path, players, guilds, meta)
     if d == 20:      # someone renames, someone quits a guild
         gone = next(s for s in reach if w.chars[s]["guild"]); g = w.chars[gone]["guild"]; w.guilds[g][2].remove(gone); del w.chars[gone]; want.discard(gone); reach.discard(gone)
+    if d == 10:      # someone joins a guild that nobody knows
+        mover = next(s for s in reach if w.chars[s]["guild"] and w.chars[s]["games"] > 20 and s not in private); w.guilds[w.chars[mover]["guild"]][2].remove(mover)
+        w.guilds["secret-society"] = ["Secret Society", w.guilds[w.chars[mover]["guild"]][1], [mover, "hidden-one"]]; w.chars[mover]["guild"] = "secret-society"
+        w.chars["hidden-one"] = dict(name="Hidden One", cls=1, lvl=60, guild="secret-society", fac="HORDE", games=50, pace=0)
     w.step()
 players, guilds, meta = bg.load(path)
+assert players[mover][GUILD] == "secret-society" and players["hidden-one"][BGS] == 50, "did not follow a player to a new guild"
 got = {s for s, p in players.items() if p[BGS] > 0 and p[CHECK]}
 assert not private & set(players), "a player who asked to be left out is still there"
 reach -= private

@@ -3448,6 +3448,7 @@ for _, event in ipairs({
 	"ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "INSPECT_ACHIEVEMENT_READY", "INSPECT_READY",
 	"UPDATE_BATTLEFIELD_SCORE", "PVP_MATCH_COMPLETE", "PVP_MATCH_ACTIVE", "INSPECT_HONOR_UPDATE",
 	"PLAYER_TARGET_CHANGED", "CHAT_MSG_LOOT", "NAME_PLATE_UNIT_ADDED", "CHAT_MSG_ADDON", "GROUP_JOINED",
+	"CHAT_MSG_CHANNEL", "CHAT_MSG_YELL", "CHAT_MSG_SAY",
 }) do
 	pcall(events.RegisterEvent, events, event)
 end
@@ -3511,6 +3512,8 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
 		OnScoreUpdate()
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		pcall(NoteUnit, arg1)
+	elseif event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_YELL" or event == "CHAT_MSG_SAY" then
+		pcall(NoteName, Plain(arg2), "w")    -- who writes in public, not what
 	elseif event == "CHAT_MSG_ADDON" then
 		pcall(HearNames, arg1, arg2)
 	elseif event == "GROUP_JOINED" then
