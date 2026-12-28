@@ -4,14 +4,16 @@ usage: crawl.py REGION STATE [--hours H] [--calls N] [--inbox FILE]
 
 Where players come from
   1. the inbox: names (and guild names) that BG Check users saw in the game;
-  2. the rosters of every guild those players are in, read again every week;
+  2. the rosters of every guild those players are in, read again every 3 days; who left is followed to the new guild;
   3. guild names that are likely to exist: about half of the guild names of the retail game are also in Forever,
      and so are many names from the game, words that other guilds use and common words. Blizzard has no list of
-     guilds, but answers when a name is right. Each source is used as much as it brings; every name is tried once.
+     guilds, but answers when a name is right. Each source is used as much as it brings; every name is tried once;
+  4. names that characters are likely to have: first and last names that many others use, in pairs. A character found
+     this way leads to its guild, whatever that is called. This also shows how many players are still missing.
 Every player with battlegrounds is read again within 3 days, those whose numbers move a lot every day; this comes
 before looking for new players. Nothing is kept longer than 28 days without a fresh reading.
 """
-import argparse, array, base64, collections, concurrent.futures as cf, json, os, random, re, subprocess, sys, threading, time, zlib
+import argparse, array, base64, collections, concurrent.futures as cf, itertools, json, os, random, re, subprocess, sys, threading, time, zlib
 import urllib.error, urllib.parse, urllib.request
 from bg import *
 from leave_out import mark, marks
@@ -38,8 +40,20 @@ INDEXES = """achievement title reputation-faction journal-instance journal-encou
 LISTS = [("hall", "dynamic", f"/data/wow/leaderboard/hall-of-fame/{r}/{f}") for r in RAIDS for f in ("alliance", "horde")] + \
         [("game", "static", f"/data/wow/{i}/index") for i in INDEXES] + [("game", "dynamic", "/data/wow/realm/index")]
 LADDERS = [("arena", ""), ("classic", "-classic"), ("classic", "-classicann"), ("classic", "-classic1x")]      # PvP ladders of the other versions of the game
-SOURCES = ("hall", "retail", "arena", "classic", "echo", "game", "word")
+SOURCES = ("hall", "names", "retail", "arena", "classic", "echo", "game", "word")
 LOCALES = {"eu": ("en_GB", "de_DE", "fr_FR", "es_ES", "it_IT", "ru_RU", "pt_BR"), "us": ("en_US", "es_MX", "pt_BR")}
+
+def squeeze(numbers):
+    """Many different numbers as a short text: the gaps between them, their bytes grouped by size."""
+    numbers = sorted(numbers)
+    gaps = array.array("I", (b - a for a, b in zip([0] + numbers, numbers))).tobytes()
+    return base64.b64encode(zlib.compress(b"".join(gaps[i::4] for i in range(4)), 6)).decode()
+
+def unsqueeze(text):
+    flat = zlib.decompress(base64.b64decode(text))
+    n, gaps = len(flat) // 4, bytearray(len(flat))
+    for i in range(4): gaps[i::4] = flat[i * n:(i + 1) * n]
+    return set(itertools.accumulate(array.array("I", bytes(gaps))))
 
 def guild_like(name):
     """The address a guild of this name would have; None when no guild can be called so."""
@@ -112,11 +126,15 @@ class Crawl:
         self.words, self.pool = iter(()), {k: collections.deque() for k in SOURCES if k != "word"}
         self.boards, self.people = None, {k: [] for k in ("retail", "arena", "classic")}
         self.tried = set()
-        if meta.get("tried") and today - int(meta.get("tried since", "0")) <= TRIED_DAYS: self.tried.update(array.array("I", base64.b64decode(meta["tried"])))
-        else: meta["tried since"] = str(today)
+        if today - int(meta.get("tried since", "0")) > TRIED_DAYS: meta["tried since"] = str(today)
+        elif meta.get("tried names"): self.tried = unsqueeze(meta["tried names"])
+        elif meta.get("tried"): self.tried.update(array.array("I", base64.b64decode(meta["tried"])))      # as stored until 28 December
+        meta.pop("tried", None)
         self.score = {k: list(map(int, v)) for k, v in json.loads(meta.get("score") or "{}").items()}     # source: calls, names tried, found
         for k in SOURCES: self.score.setdefault(k, [0, 0, 0])
-        self.source, self.lucky, self.known = {}, set(), set()       # guilds found by trying names; those that were known already
+        self.rate = {k: [min(400, v[0]), v[2] * min(400, v[0]) / max(1, v[0])] for k, v in self.score.items()}     # calls and finds of late
+        self.source = {}                # guild name being tried: where it comes from
+        self.before, self.sample = set(), (set(), set())      # who was known when the search began; names that a character has: known then, new
         self.discover_calls = 0
         self.noted = set()          # everyone in the inbox
         self.members = None         # guild: its players when this run began
@@ -150,6 +168,8 @@ class Crawl:
         g = j.get("guild") or {}
         return "profile", s, dict(name=" ".join(x for x in (j.get("name"), j.get("surname")) if x), cls=CLASSES.get(j["character_class"]["id"], ""),
             fac=j["faction"]["type"][0], lvl=j.get("level") or 0, guild=g.get("slug") or (guild_slug(g["name"]) if g.get("name") else ""), gname=g.get("name", ""))
+
+    def read_guess(self, s): return ("guess", *self.read_profile(s)[1:])
 
     def read_detail(self, s):
         pvp = self.api.get(f"/profile/wow/character/{s}/pvp-summary") or {}
@@ -248,6 +268,13 @@ class Crawl:
             if x["name"]: p[NAME] = x["name"]
             p[CLS], p[FAC], p[LVL], p[GUILD] = x["cls"] or p[CLS], x["fac"], x["lvl"], x["guild"]    # "" is no guild, "?" not known
             if x["guild"] and x["guild"] not in self.g: self.g[x["guild"]] = [x["gname"], x["fac"], 0, 0, 0]
+        elif kind == "guess":
+            if x and x["lvl"] >= MIN_LEVEL:
+                self.count["characters found by name"] += 1
+                self.sample[1].add(key)
+                if x["guild"] and x["guild"] not in self.g: self.found("names")
+                self.p.setdefault(key, list(NEW))
+                self.apply("profile", key, x)
         elif kind == "detail":
             p = self.p.get(key)
             if not p: return
@@ -345,7 +372,7 @@ class Crawl:
         return q
 
     READ = dict(profile="read_profile", unread="read_stats", later="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail", extra="read_detail",
-                newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", ladder="read_ladder", person="read_person", list="read_list")
+                newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", ladder="read_ladder", person="read_person", list="read_list", guess="read_guess")
     # Share of each kind while there is work of that kind; what is not used goes to the others.
     SHARE = dict(refresh=60, profile=14, newguild=8, unread=24, detail=4, extra=2, roster=2, later=6, idle=1, discover=12)
 
@@ -355,32 +382,87 @@ class Crawl:
         if self.boards is None:
             self.boards = []
             self.echo()
+            self.before = set(self.p)
+            self.pool["names"] = self.guesses(120000 + 2 * len(self.tried))
             return [("boards", None)] + [("list", l) for l in LISTS] + [("ladder", l) for l in LADDERS]
         words = True
         while len(out) < n:
             source = next((k for k in ("hall", "retail", "arena", "classic") if self.pool[k]), None)
-            if not source:      # mostly the source that brought most guilds per question so far
+            if not source:      # mostly the source that brings most guilds per question of late
                 able = [k for k in SOURCES if self.pool.get(k) or self.people.get(k) or k == "retail" and self.boards or k == "word" and words]
                 if not able: break
-                source = random.choice(able) if random.random() < 0.3 else max(able, key=lambda k: (self.score[k][2] + 3) / (self.score[k][0] + 20))
-            score = self.score[source]
+                source = random.choice(able) if random.random() < 0.08 else max(able, key=self.worth)
             if source in self.people and not self.pool[source]:      # boards and ladders list characters, characters have a guild
-                score[0] += 1
+                self.asked(source)
                 if source == "retail" and self.boards and len(self.people[source]) < 200: out.append(("board", self.boards.pop()))
                 else: out.append(("person", (source, self.people[source].pop())))
                 continue
             name = next(self.words, None) if source == "word" else self.pool[source].popleft()
             if name is None: words = False
-            if not name or zlib.crc32(name.encode()) in self.tried: continue
-            self.tried.add(zlib.crc32(name.encode()))
-            if name in self.g:
-                if source != "echo": self.known.add(name)       # words of known guilds would find known guilds
-                continue
-            score[0] += 1; score[1] += 1
-            self.source[name] = source
-            out.append(("probe", name))
+            if not name: continue
+            mark = zlib.crc32((("@" if source == "names" else "") + name).encode())
+            if mark in self.tried: continue
+            self.tried.add(mark)
+            if source == "names":
+                if name in self.p:
+                    if self.p[name][BGS] != -2: self.sample[name not in self.before].add(name)
+                    continue
+                if self.left_out(name): continue
+            elif name in self.g: continue
+            self.asked(source)
+            self.score[source][1] += 1
+            if source == "names": out.append(("guess", name))
+            else:
+                self.source[name] = source
+                out.append(("probe", name))
         self.discover_calls += len(out)
         return out
+
+    def asked(self, source):
+        self.score[source][0] += 1
+        r = self.rate[source]
+        r[0] += 1
+        if r[0] > 1500: r[0], r[1] = r[0] / 2, r[1] / 2      # forgets how it was before
+
+    def found(self, source):
+        self.score[source][2] += 1
+        self.rate[source][1] += 1
+
+    def worth(self, source):
+        """New guilds per question of late; a source that was never tried looks good."""
+        calls, found = self.rate[source]
+        return (found + 1.5) / (calls + 15)
+
+    def discover_share(self):
+        """Less for the search when it brings little: reading known names finds players too."""
+        best = max(self.worth(k) for k in SOURCES if self.pool.get(k) or self.people.get(k) or k == "word")
+        return 14 if best > 0.05 else 5 if best > 0.02 else 1
+
+    def guesses(self, n):
+        """The n likeliest names: first and last names that many characters use, in pairs."""
+        first, last = collections.Counter(), collections.Counter()
+        for s in self.p:
+            a, dash, b = s.partition("-")
+            if dash and "-" not in b: first[a] += 1; last[b] += 1
+        f, l = first.most_common(6000), last.most_common(6000)
+        def pairs(t):       # how many pairs are used t times or more, taken as x * y
+            j, total = len(l), 0
+            for _, x in f:
+                while j and x * l[j - 1][1] < t: j -= 1
+                total += j
+            return total
+        lo, hi = 1, (f[0][1] * l[0][1] if f and l else 1) + 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if pairs(mid) > n: lo = mid + 1
+            else: hi = mid
+        out = []
+        for a, x in f:
+            for b, y in l:
+                if x * y < lo: break
+                out.append((-x * y, f"{a}-{b}"))
+        out.sort()
+        return collections.deque(s for _, s in out)
 
     def echo(self):
         """Words that guilds use in their names are often the whole name of another guild. Some write them l i k e  t h i s."""
@@ -391,21 +473,25 @@ class Crawl:
 
     def remember(self):
         """What must outlive this run besides players and guilds."""
-        self.meta["tried"] = base64.b64encode(array.array("I", sorted(self.tried)).tobytes()).decode()
+        self.meta["tried names"] = squeeze(self.tried)
         self.meta["score"] = json.dumps(self.score)
 
     def luck(self):
-        """Names tried at random hit known and unknown guilds alike, so they tell how much is still missing."""
-        active = collections.Counter(p[GUILD] for p in self.p.values() if p[BGS] >= 5)
-        a, b = sum(active[g] for g in self.known), sum(active[g] for g in self.lucky)
-        sources = ", ".join(f"{k} {v[2]:,} of {v[1]:,} ({v[0]:,} calls)" for k, v in self.score.items() if v[0])
-        return (f"names that exist: {len(self.known):,} known guilds, {len(self.lucky):,} new; {100 * a // max(1, a + b)}% of their active players were known; "
-                f"guilds found by {sources}")
+        """Pairs of common names hit listed and missing characters alike, so they tell how much is still missing."""
+        def active(names):      # level 60 with 5+ battlegrounds; those not read yet count like the others
+            level60 = [self.p[s] for s in names if s in self.p and self.p[s][LVL] >= 60]
+            read = [p for p in level60 if p[CHECK] and p[BGS] != -1]
+            return sum(p[BGS] >= 5 for p in read) * len(level60) / max(1, len(read))
+        a, b = active(self.sample[0]), active(self.sample[1])
+        sources = ", ".join(f"{k} {v[2]:,} of {v[1]:,} ({v[0]:,} calls, now {100 * self.worth(k):.1f}%)" for k, v in self.score.items() if v[0])
+        return (f"of {a + b:,.0f} active level 60 characters with a common name {100 * a / max(1, a + b):.0f}% were in the lists before this run; "
+                f"new guilds found by {sources}")
 
     def batch(self, q, size, discover):
         out = []
         live = {k: self.SHARE[k] for k in self.SHARE if q.get(k) or (k == "discover" and discover)}
         if "discover" in live:
+            live["discover"] = self.discover_share()
             out += self.discover(size * live["discover"] // sum(live.values()) if len(live) > 1 else size)
             del live["discover"]
         while len(out) < size:
@@ -449,9 +535,7 @@ class Crawl:
                 if k == "probe":
                     self.count["guild names tried"] += 1
                     if kind == "roster":
-                        source = self.source.pop(s, "word")
-                        self.score[source][2] += 1
-                        if source != "echo": self.lucky.add(s)
+                        self.found(self.source.pop(s, "word"))
                         self.count["guilds found by name"] += 1
                         self.count["level 50+ in them"] += sum(m[2] >= 50 for m in x[2])
                 self.apply(kind, key, x)

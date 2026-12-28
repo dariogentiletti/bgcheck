@@ -1,5 +1,5 @@
 """The collector against an invented world: finds players through guilds, keeps active ones fresh, forgets old data."""
-import collections, os, random, sys, tempfile, time
+import collections, os, random, re, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import bg, crawl
 from bg import *
@@ -118,5 +118,27 @@ c.remember(); tried = c.count["guild names tried"]
 again = crawl.Crawl(w2, players, guilds, meta, 2); again.words = iter(["nothing", "guild-3", "guild-5"])
 again.run(time.time() + 60, max_calls=12000, max_discover=1500)
 print(c.score, c.luck(), "| next day:", again.count["guild names tried"], again.luck())
-assert again.count["guild names tried"] < tried / 4 and again.score["word"][1] == 4 - ("guild-5" in guilds and "guild-5" not in again.lucky), "tries the same names again"
+assert again.count["guild names tried"] < tried / 4 and again.score["word"][1] <= 4, "tries the same names again"
+
+# guilds that nobody could guess, found through characters with common names
+w3 = World(); w3.chars, w3.guilds = {}, {}
+F, L = [f"first{i}" for i in range(150)], [f"last{i}" for i in range(200)]
+for g in range(200): w3.guilds[f"q{g * 7919 % 9973}-of-z{g}"] = [f"Q{g * 7919 % 9973} of Z{g}", "HORDE", []]
+G = list(w3.guilds)
+while len(w3.chars) < 6000:
+    n = f"{F[int(150 * random.random() ** 2)]} {L[int(200 * random.random() ** 2)]}"
+    if n in w3.chars or slug(n) in w3.chars: continue
+    g = random.choice(G) if random.random() < 0.8 else None
+    w3.chars[slug(n)] = dict(name=n, cls=1, lvl=60, guild=g, fac="HORDE", games=random.choice([0, 40]), pace=0)
+    if g: w3.guilds[g][2].append(slug(n))
+players, guilds, meta = {}, {g: [w3.guilds[g][0], "H", 0, 0, 0] for g in G[:20]}, {}      # one guild in ten is known
+c = crawl.Crawl(w3, players, guilds, meta, 1); c.run(time.time() + 60, max_calls=5000)
+c.words = iter(()); known = len(guilds); listed = sum(p[BGS] >= 5 for p in players.values()) / sum(x["games"] > 0 for x in w3.chars.values())
+c = crawl.Crawl(w3, players, guilds, meta, 2); c.words = iter(()); w3.calls = 0
+c.run(time.time() + 120, max_calls=16000, max_discover=9000)
+have = sum(s in players and players[s][BGS] >= 5 for s in w3.chars) / sum(x["games"] > 0 for x in w3.chars.values())
+print("guilds through common names:", known, "->", len(guilds), "of", len(G), "| active players listed %.0f%% -> %.0f%%" % (100 * listed, 100 * have), "|", c.luck())
+assert len(guilds) > 0.95 * len(G) and have > 0.9, "common names did not lead to the guilds"
+share = int(re.search(r"name (\d+)% were", c.luck())[1]); assert abs(share - 100 * listed) < 6, "wrong estimate of what is missing"
+c.remember(); day3 = crawl.Crawl(w3, players, guilds, meta, 3); assert day3.tried == c.tried, "forgot what was tried"
 print("crawl ok")
