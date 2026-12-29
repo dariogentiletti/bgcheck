@@ -374,7 +374,7 @@ class Crawl:
     READ = dict(profile="read_profile", unread="read_stats", later="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail", extra="read_detail",
                 newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", ladder="read_ladder", person="read_person", list="read_list", guess="read_guess")
     # Share of each kind while there is work of that kind; what is not used goes to the others.
-    SHARE = dict(refresh=60, profile=14, newguild=8, unread=24, detail=4, extra=2, roster=2, later=6, idle=1, discover=12)
+    SHARE = dict(refresh=60, profile=14, newguild=8, unread=24, detail=4, extra=1, roster=2, later=12, idle=1, discover=12)
 
     def discover(self, n):
         """The next n steps towards unknown guilds."""

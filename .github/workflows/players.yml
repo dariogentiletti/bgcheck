@@ -68,8 +68,8 @@ jobs:
             export RATE="${4:-}"
             read_region "$2" "${3:-5}" 40000
           else
-            read_region eu 3.7 60000      # most users are here; equal shares once Europe is nearly complete
-            read_region us 1.7 30000
+            read_region eu 2.7 50000
+            read_region us 2.7 50000
           fi
           if [ $more = 0 ]; then echo "after=$(date -u -d 'tomorrow 00:10' +%s)" >> "$GITHUB_OUTPUT"; fi
 
