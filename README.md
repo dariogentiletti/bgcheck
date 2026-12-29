@@ -29,14 +29,14 @@ Two short lines on every player: verdict, style and win rate on the current map.
 
 ## Good to know
 - Works on both factions, in Europe and America. Gear needs an inspect, so it is shown for your own faction only.
-- The numbers of both teams come from lists of public statistics that ship with the addon: a new version comes out every day, and every player is read again at least every 3 days. Your own side is also read live when it is near you; the newer reading counts.
+- The numbers of both teams come from lists of public statistics that ship with the addon: a new version comes out every two days, and every player is read again at least every 3 days. Your own side is also read live when it is near you; the newer reading counts.
 - "No data" means someone is new or has not been found yet.
 - The game stores lifetime totals only, so old games count as much as new ones.
 - "% of best gear" for your own character needs Forever Leveling BiS (optional).
 
 ## Data and privacy
 - Player statistics: Blizzard Entertainment, World of Warcraft API. Lists older than 30 days are not shown.
-- To find players who are missing from the lists, the addon notes the names of players and guilds you meet or see writing in public chat (never what they write) and passes them on to BG Check users in your group and guild. Names only, nothing about you. `/bgc share` turns it off.
+- To find players who are missing from the lists, the addon notes the names of players and guilds you meet and passes them on to BG Check users in your group and guild. Names only, nothing about you. `/bgc share` turns it off.
 - To have your character left out, open an issue on GitHub (dariogentiletti/bgcheck) or ask in the comments.
 
 BG Check is a fan project, not affiliated with or endorsed by Blizzard Entertainment.
