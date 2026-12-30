@@ -20,5 +20,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash .github/approved.sh 32274; bash .github/approved.sh || true      # a public project, then this one
-      - run: curl -sL -m 60 https://api.cfwidget.com/1907255 | python3 -c 'import json,sys; j=json.load(sys.stdin); f=j.pop("files",[]); v=j.pop("versions",0); j["description"]=str(j.get("description"))[:200]; print(json.dumps(j,indent=1)[:3000]); print(len(f),"files"); [print(json.dumps(x)[:400]) for x in f[:8]]' || true
       - run: tools/state.sh get eu eu.gz && python3 tools/look.py eu.gz names/eu.txt

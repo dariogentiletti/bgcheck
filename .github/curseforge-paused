@@ -1,2 +1,2 @@
-The project waits for the first approval by CurseForge. The uploads start again by themselves when it is public
-(approved.sh); then this file can go.
+The project waits for the first approval by CurseForge: no uploads there until then. release.yml sees the approval
+(approved.sh), uploads the version of the day and removes this file.

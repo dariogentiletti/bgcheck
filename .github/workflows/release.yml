@@ -50,9 +50,9 @@ jobs:
             git rm -rq .github && git checkout -q origin/main -- .github
             git diff --cached --quiet || git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Automation files of main"
             # GitHub gets a version every day, CurseForge every second day: people review the files there. None while the
-            # project itself waits for its first approval: .github/curseforge-paused is on main and nobody can see it yet.
-            waiting() { [ -e .github/curseforge-paused ] && ! bash .github/approved.sh; }
-            if waiting || [ $(( $(date +%s) / 86400 % 2 )) = 1 ]; then export CF_API_KEY=""; echo "only on GitHub today"; fi
+            # project itself waits for its first approval (.github/curseforge-paused is on main), then one at once.
+            if [ -e .github/curseforge-paused ] && bash .github/approved.sh; then approved=1
+            elif [ -e .github/curseforge-paused ] || [ $(( $(date +%s) / 86400 % 2 )) = 1 ]; then export CF_API_KEY=""; echo "only on GitHub today"; fi
           elif printf '%s' "$MSG" | grep -q '\[release-test\]'; then
             export DRY=1; tag=v0.0.1
           else
@@ -62,6 +62,9 @@ jobs:
           python3 tests/test_addon.py | tail -1      # nothing is released when a test fails
           bash tools/release.sh "$tag"
           ls -la .release/*.zip; unzip -l .release/*.zip
+          if [ -n "${approved:-}" ]; then      # the wait is over
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/.github/curseforge-paused" -f branch=main -f message="CurseForge has approved the project" -f sha="$(git rev-parse origin/main:.github/curseforge-paused)" || true
+          fi
           if [ -n "${DRY:-}" ]; then cp .release/*.zip BGCheck-test.zip && gh release upload state BGCheck-test.zip --clobber; fi     # to try it before it is published
       # Blizzard's data may not be kept longer than 30 days, so zips with old lists go away
       - name: Remove old zips
