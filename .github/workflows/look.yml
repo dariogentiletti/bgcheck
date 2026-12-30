@@ -1,4 +1,5 @@
-# Prints totals about the working data (tools/look.py) after a commit whose message has [look].
+# Prints totals about the working data (tools/look.py) after a commit whose message has [look]. With [look try] the
+# collector also runs for some minutes without storing anything (tools/try.py).
 name: Look
 
 on:
@@ -10,10 +11,12 @@ permissions:
 
 jobs:
   look:
-    if: contains(github.event.head_commit.message, '[look]')
+    if: contains(github.event.head_commit.message, '[look')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
       KEY1: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
       KEY2: ${{ secrets.CF_API_KEY }}
       GH_TOKEN: ${{ github.token }}
@@ -21,3 +24,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash .github/approved.sh 32274; bash .github/approved.sh || true      # a public project, then this one
       - run: tools/state.sh get eu eu.gz && python3 tools/look.py eu.gz names/eu.txt
+      - if: contains(github.event.head_commit.message, '[look try]')
+        run: python3 -u tools/try.py eu eu.gz names/eu.txt 8
