@@ -1,7 +1,7 @@
 # Publishes to CurseForge and GitHub Releases.
 #  - a commit on main whose message says [release v1.2.0]: a new version
 #  - once a day: the last version again, with the players of the day (not main, which can have unfinished work);
-#    started by the first reading that ends on that day (players.yml), or else by the timetable below
+#    started by the first reading that ends on that day (players.yml), or else by the timetable below, or by [release daily]
 #  - [release-test]: builds everything, publishes nothing; the zip goes to the working data page
 name: Release
 
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[release v') || contains(github.event.head_commit.message, '[release-test]')
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[release v') || contains(github.event.head_commit.message, '[release-test]') || contains(github.event.head_commit.message, '[release daily]')
     runs-on: ubuntu-latest
     concurrency:
       group: release
@@ -40,12 +40,18 @@ jobs:
       - name: Build and publish
         shell: bash
         run: |
-          if [ "$GITHUB_EVENT_NAME" != push ]; then
+          if [ "$GITHUB_EVENT_NAME" != push ] || printf '%s' "$MSG" | grep -q '\[release daily\]'; then
             last=$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9.]+$' | head -1)
             git checkout -q "$last"
             if [ ! -e tools/pack.py ]; then echo "$last cannot be built with new players, nothing to do"; exit 0; fi
             export DAILY=1; tag="$last-$(date -u +%Y%m%d)"
             if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then echo "the lists of today are out already"; exit 0; fi
+            # GitHub takes a tag from a run only when its automation files are the same as on a branch
+            git rm -rq .github && git checkout -q origin/main -- .github
+            git diff --cached --quiet || git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Automation files of main"
+            # GitHub gets a version every day, CurseForge every second day: people review the files there. None while the
+            # project itself waits for approval, which is as long as .github/curseforge-paused exists on main.
+            if [ -e .github/curseforge-paused ] || [ $(( $(date +%s) / 86400 % 2 )) = 1 ]; then export CF_API_KEY=""; echo "only on GitHub today"; fi
           elif printf '%s' "$MSG" | grep -q '\[release-test\]'; then
             export DRY=1; tag=v0.0.1
           else

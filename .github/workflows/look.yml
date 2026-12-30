@@ -1,0 +1,22 @@
+# Prints totals about the working data (tools/look.py) after a commit whose message has [look].
+name: Look
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    if: contains(github.event.head_commit.message, '[look]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KEY1: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      KEY2: ${{ secrets.CF_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/state.sh get eu eu.gz && python3 tools/look.py eu.gz names/eu.txt
