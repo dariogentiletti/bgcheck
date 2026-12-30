@@ -1,10 +1,11 @@
 """Totals about the working data that help to decide where to search next. Prints numbers only, no names of players.
 usage: look.py STATE INBOX"""
-import array, base64, collections, sys, zlib
+import collections, sys, zlib
 from bg import *
+from crawl import unsqueeze
 
 players, guilds, meta = load(sys.argv[1])
-tried = set(array.array("I", base64.b64decode(meta.get("tried", ""))))
+tried = unsqueeze(meta["tried names"]) if meta.get("tried names") else set()
 guessed = lambda g: zlib.crc32(g.encode()) in tried
 active = collections.Counter(p[GUILD] for p in players.values() if p[BGS] >= 5 and p[LVL] >= 60)
 inbox = [l.rstrip("\n") for l in open(sys.argv[2], encoding="utf-8") if l[:2] in ("b ", "w ", "g ")]

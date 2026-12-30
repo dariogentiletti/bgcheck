@@ -141,4 +141,21 @@ print("guilds through common names:", known, "->", len(guilds), "of", len(G), "|
 assert len(guilds) > 0.95 * len(G) and have > 0.9, "common names did not lead to the guilds"
 share = int(re.search(r"name (\d+)% were", c.luck())[1]); assert abs(share - 100 * listed) < 6, "wrong estimate of what is missing"
 c.remember(); day3 = crawl.Crawl(w3, players, guilds, meta, 3); assert day3.tried == c.tried, "forgot what was tried"
+
+# most common names are known by now: skipping them must not send the search to sources that bring little
+players = {f"a{i}-b{i}": list(NEW) for i in range(20000)}
+c = crawl.Crawl(w3, players, {}, {}, 1); c.boards, c.words, c.before = [], iter(()), set(players)
+c.pool["names"].extend(list(players) + [f"c{i}-d{i}" for i in range(1000)]); c.people["retail"] = [("x", "y")] * 5000
+c.rate["names"], c.rate["retail"] = [400, 20], [400, 2]
+kinds = collections.Counter(k for k, _ in c.discover(300)); print("next questions with many known names:", dict(kinds))
+assert kinds["guess"] > 250, "the search is stuck with poor sources"
+
+# the promise: everyone is read on the last day, even when that takes nearly all questions
+class Slow(World):
+    def __init__(self): self.calls, self.codes, self.chars, self.guilds = 0, collections.Counter(), {}, {}
+w4 = Slow()
+for i in range(3000): w4.chars[f"a{i}-b{i}"] = dict(name=f"A{i} B{i}", cls=1, lvl=60, guild=None, fac="HORDE", games=30, pace=0)
+players = {s: [x["name"], "WARRIOR", "H", 60, "", 30, 1, 1 + i % 3, 1, 5, "Arms", "", 0] for i, (s, x) in enumerate(w4.chars.items())}
+c = crawl.Crawl(w4, players, {}, {}, 4); c.run(time.time() + 60, max_calls=3600, max_discover=3000)
+assert all(p[CHECK] == 4 for p in players.values()), "someone was not read on the last day"
 print("crawl ok")

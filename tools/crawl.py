@@ -10,8 +10,9 @@ Where players come from
      guilds, but answers when a name is right. Each source is used as much as it brings; every name is tried once;
   4. names that characters are likely to have: first and last names that many others use, in pairs. A character found
      this way leads to its guild, whatever that is called. This also shows how many players are still missing.
-Every player with battlegrounds is read again within 3 days, those whose numbers move a lot every day; this comes
-before looking for new players. Nothing is kept longer than 28 days without a fresh reading.
+Every player with battlegrounds is read again within 3 days; this gets as many questions as it needs. The rest goes to
+new players, to those whose numbers move a lot and to the search for guilds. Nothing is kept longer than 28 days without
+a fresh reading.
 """
 import argparse, array, base64, collections, concurrent.futures as cf, itertools, json, os, random, re, subprocess, sys, threading, time, zlib
 import urllib.error, urllib.parse, urllib.request
@@ -361,7 +362,8 @@ class Crawl:
                 continue
             due = p[CHECK] + (min(p[EVERY], MAX_DAYS) if p[BGS] > 0 else p[EVERY]) - t
             if p[BGS] > 0:
-                if due <= 0: q["refresh"].append((due, -p[BGS], s))
+                if p[CHECK] + MAX_DAYS <= t: q["refresh"].append((p[CHECK], -p[BGS], s))      # today is the last day
+                elif due <= 0: q["again"].append((due, -p[BGS], s))
                 if p[BGS] >= 5 and p[FULL] + DETAIL_DAYS <= t:      # the spec matters most for those who may be healers
                     q["detail" if p[CLS] in HEALER_CLASSES else "extra"].append((p[FULL], -p[BGS], s))
             elif due <= 0: q["idle"].append((due, s))
@@ -371,10 +373,11 @@ class Crawl:
         for k in q: q[k].sort(reverse=True)       # taken from the end
         return q
 
-    READ = dict(profile="read_profile", unread="read_stats", later="read_stats", refresh="read_stats", idle="read_stats", detail="read_detail", extra="read_detail",
+    READ = dict(profile="read_profile", unread="read_stats", later="read_stats", refresh="read_stats", again="read_stats", idle="read_stats", detail="read_detail", extra="read_detail",
                 newguild="read_roster", roster="read_roster", probe="read_probe", boards="read_boards", board="read_board", ladder="read_ladder", person="read_person", list="read_list", guess="read_guess")
-    # Share of each kind while there is work of that kind; what is not used goes to the others.
-    SHARE = dict(refresh=60, profile=14, newguild=8, unread=24, detail=4, extra=1, roster=2, later=12, idle=1, discover=12)
+    # Share of each kind while there is work of that kind; what is not used goes to the others. Before that come the
+    # players whose last day it is, see batch().
+    SHARE = dict(refresh=10, again=10, profile=14, newguild=8, unread=24, detail=4, extra=2, roster=4, later=12, idle=1, discover=12)
 
     def discover(self, n):
         """The next n steps towards unknown guilds."""
@@ -385,30 +388,19 @@ class Crawl:
             self.before = set(self.p)
             self.pool["names"] = self.guesses(120000 + 2 * len(self.tried))
             return [("boards", None)] + [("list", l) for l in LISTS] + [("ladder", l) for l in LADDERS]
-        words = True
         while len(out) < n:
             source = next((k for k in ("hall", "retail", "arena", "classic") if self.pool[k]), None)
             if not source:      # mostly the source that brings most guilds per question of late
-                able = [k for k in SOURCES if self.pool.get(k) or self.people.get(k) or k == "retail" and self.boards or k == "word" and words]
+                able = self.able()
                 if not able: break
-                source = random.choice(able) if random.random() < 0.08 else max(able, key=self.worth)
+                source = random.choice(able) if random.random() < 0.05 else max(able, key=self.worth)
             if source in self.people and not self.pool[source]:      # boards and ladders list characters, characters have a guild
                 self.asked(source)
                 if source == "retail" and self.boards and len(self.people[source]) < 200: out.append(("board", self.boards.pop()))
                 else: out.append(("person", (source, self.people[source].pop())))
                 continue
-            name = next(self.words, None) if source == "word" else self.pool[source].popleft()
-            if name is None: words = False
-            if not name: continue
-            mark = zlib.crc32((("@" if source == "names" else "") + name).encode())
-            if mark in self.tried: continue
-            self.tried.add(mark)
-            if source == "names":
-                if name in self.p:
-                    if self.p[name][BGS] != -2: self.sample[name not in self.before].add(name)
-                    continue
-                if self.left_out(name): continue
-            elif name in self.g: continue
+            name = self.untried(source)
+            if not name: continue       # this source is used up
             self.asked(source)
             self.score[source][1] += 1
             if source == "names": out.append(("guess", name))
@@ -417,6 +409,26 @@ class Crawl:
                 out.append(("probe", name))
         self.discover_calls += len(out)
         return out
+
+    def able(self):
+        """The sources that still have something to try."""
+        return [k for k in SOURCES if (self.words if k == "word" else self.pool[k] or self.people.get(k) or k == "retail" and self.boards)]
+
+    def untried(self, source):
+        """The next name from a source that was never tried; None when the source is used up."""
+        while True:
+            try: name = next(self.words) if source == "word" else self.pool[source].popleft()
+            except StopIteration: self.words = None; return None
+            except IndexError: return None
+            if not name: continue
+            mark = zlib.crc32((("@" if source == "names" else "") + name).encode())
+            if mark in self.tried: continue
+            self.tried.add(mark)
+            if source == "names":
+                if name not in self.p:
+                    if not self.left_out(name): return name
+                elif self.p[name][BGS] != -2: self.sample[name not in self.before].add(name)
+            elif name not in self.g: return name
 
     def asked(self, source):
         self.score[source][0] += 1
@@ -434,17 +446,19 @@ class Crawl:
         return (found + 1.5) / (calls + 15)
 
     def discover_share(self):
-        """Less for the search when it brings little: reading known names finds players too."""
-        best = max(self.worth(k) for k in SOURCES if self.pool.get(k) or self.people.get(k) or k == "word")
-        return 14 if best > 0.05 else 5 if best > 0.02 else 1
+        """Less for the search when it brings little: reading known names finds players too. A new guild has about seven
+        active players of level 60, which nothing else finds."""
+        best = max(map(self.worth, self.able()), default=0)
+        return 40 if best > 0.04 else 24 if best > 0.025 else 10 if best > 0.012 else 2
 
     def guesses(self, n):
-        """The n likeliest names: first and last names that many characters use, in pairs."""
-        first, last = collections.Counter(), collections.Counter()
-        for s in self.p:
-            a, dash, b = s.partition("-")
-            if dash and "-" not in b: first[a] += 1; last[b] += 1
-        f, l = first.most_common(6000), last.most_common(6000)
+        """The n likeliest names: first and last names that many characters use, in pairs. What counts is how often a name
+        stands beside other common ones: "Forever" is the most used last name, but mostly after rare first names."""
+        known = [s.split("-") for s in self.p if s.count("-") == 1]
+        first, last = (collections.Counter(n[i] for n in known) for i in (0, 1))
+        f, l = ({n for n, _ in c.most_common(6000)} for c in (first, last))
+        f, l = collections.Counter(a for a, b in known if b in l), collections.Counter(b for a, b in known if a in f)
+        f, l = f.most_common(6000), l.most_common(6000)
         def pairs(t):       # how many pairs are used t times or more, taken as x * y
             j, total = len(l), 0
             for _, x in f:
@@ -487,8 +501,12 @@ class Crawl:
         return (f"of {a + b:,.0f} active level 60 characters with a common name {100 * a / max(1, a + b):.0f}% were in the lists before this run; "
                 f"new guilds found by {sources}")
 
-    def batch(self, q, size, discover):
-        out = []
+    def batch(self, q, size, discover, ahead=0):
+        """What to ask next; ahead: how many questions there is time for before the day ends."""
+        must = q.get("refresh", ())
+        part = min(0.85, 1.25 * len(must) / ahead) if ahead > 0 else 0.85
+        first = [("refresh", must.pop()[-1]) for _ in range(min(len(must), round(size * part)))]
+        size, out = size - len(first), []
         live = {k: self.SHARE[k] for k in self.SHARE if q.get(k) or (k == "discover" and discover)}
         if "discover" in live:
             live["discover"] = self.discover_share()
@@ -501,18 +519,25 @@ class Crawl:
             for k, n in live.items():
                 for _ in range(max(1, room * n // sum(live.values()))):
                     if q[k]: out.append((k, q[k].pop()[-1]))
-        return out
+        return first + out
 
     def run(self, deadline, max_calls=0, max_discover=0, keep=None, every=2400):
         start, last, round_, kept, q = time.time(), 0, 0, time.time(), {}
         jobs, busy = collections.deque(), set()         # asked for and not answered yet
+
+        def ahead():
+            """How many questions there is still time for today. The other region takes half of the time after this run."""
+            if max_calls: return max_calls - self.api.calls
+            now = time.time()
+            here, today = deadline - now, 86400 - now % 86400 if self.today == day() else 0
+            return RATE * 0.8 * (min(here, today) + (today - here) / 2 if today > here else max(today, 0) or here)
 
         def ask():
             """300 more questions; False when there is nothing left to ask."""
             nonlocal q, round_
             for fresh in (round_ % 12 == 0, True):
                 if fresh: q = self.queues()
-                work = [(k, s) for k, s in self.batch(q, 300, self.discover_calls < max_discover) if (self.READ[k], s) not in busy]
+                work = [(k, s) for k, s in self.batch(q, 300, self.discover_calls < max_discover, ahead()) if (self.READ[k], s) not in busy]
                 if work or fresh and jobs: break
             round_ += 1
             for k, s in work:
