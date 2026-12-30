@@ -50,8 +50,9 @@ jobs:
             git rm -rq .github && git checkout -q origin/main -- .github
             git diff --cached --quiet || git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Automation files of main"
             # GitHub gets a version every day, CurseForge every second day: people review the files there. None while the
-            # project itself waits for approval, which is as long as .github/curseforge-paused exists on main.
-            if [ -e .github/curseforge-paused ] || [ $(( $(date +%s) / 86400 % 2 )) = 1 ]; then export CF_API_KEY=""; echo "only on GitHub today"; fi
+            # project itself waits for its first approval: .github/curseforge-paused is on main and nobody can see it yet.
+            waiting() { [ -e .github/curseforge-paused ] && ! bash .github/approved.sh; }
+            if waiting || [ $(( $(date +%s) / 86400 % 2 )) = 1 ]; then export CF_API_KEY=""; echo "only on GitHub today"; fi
           elif printf '%s' "$MSG" | grep -q '\[release-test\]'; then
             export DRY=1; tag=v0.0.1
           else

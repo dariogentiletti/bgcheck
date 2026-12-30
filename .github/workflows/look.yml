@@ -19,4 +19,5 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - run: bash .github/approved.sh 32274; bash .github/approved.sh || true      # a public project, then this one
       - run: tools/state.sh get eu eu.gz && python3 tools/look.py eu.gz names/eu.txt
