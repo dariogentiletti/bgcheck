@@ -78,7 +78,7 @@ for d in range(1, 46):
     used.append(w.calls - before)
     bg.save(path, players, guilds, meta)
     if d == 20:      # someone renames, someone quits a guild
-        gone = next(s for s in reach if w.chars[s]["guild"]); g = w.chars[gone]["guild"]; w.guilds[g][2].remove(gone); del w.chars[gone]; want.discard(gone); reach.discard(gone)
+        gone = next(s for s in reach if w.chars[s]["guild"] and s != mover); g = w.chars[gone]["guild"]; w.guilds[g][2].remove(gone); del w.chars[gone]; want.discard(gone); reach.discard(gone)
     if d == 10:      # someone joins a guild that nobody knows
         mover = next(s for s in reach if w.chars[s]["guild"] and w.chars[s]["games"] > 20 and s not in private); w.guilds[w.chars[mover]["guild"]][2].remove(mover)
         w.guilds["secret-society"] = ["Secret Society", w.guilds[w.chars[mover]["guild"]][1], [mover, "hidden-one"]]; w.chars[mover]["guild"] = "secret-society"
