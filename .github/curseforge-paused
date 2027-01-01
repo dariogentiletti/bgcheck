@@ -1,0 +1,2 @@
+The project waits for the first approval by CurseForge: no uploads there until then. release.yml sees the approval
+(approved.sh), uploads the version of the day and removes this file.
